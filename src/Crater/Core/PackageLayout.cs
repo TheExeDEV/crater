@@ -4,6 +4,8 @@ using Crater.Util;
 
 namespace Crater.Core;
 
+public sealed record PackageCopy(ResolvedPackage Package, string Folder, string ParentFolder);
+
 public sealed class PackageLayout
 {
 	public const string MarkerFile = ".crater";
@@ -14,11 +16,14 @@ public sealed class PackageLayout
 	public Dictionary<ResolvedPackage, string> Folders { get; } = [];
 	public Dictionary<string, ResolvedPackage> Aliases { get; } = new(StringComparer.Ordinal);
 	public Dictionary<ResolvedPackage, Dictionary<string, ResolvedPackage>> PrivateLinks { get; } = [];
+	public List<PackageCopy> RelativeCopies { get; } = [];
 
 	readonly Dictionary<string, ResolvedPackage> names = new(StringComparer.Ordinal);
 	readonly Dictionary<string, ResolvedPackage> folderNames = new(StringComparer.OrdinalIgnoreCase);
 	readonly Dictionary<string, ResolvedPackage> aliasNames = new(StringComparer.OrdinalIgnoreCase);
+	readonly Dictionary<string, ResolvedPackage> placements = new(StringComparer.OrdinalIgnoreCase);
 	readonly string folderName;
+	bool hasRelativeEdges;
 
 	PackageLayout(string folderName)
 	{
@@ -26,6 +31,7 @@ public sealed class PackageLayout
 	}
 
 	public bool HasIsolated => PrivateLinks.Count > 0;
+	public bool HasRelative => RelativeCopies.Count > 0 || hasRelativeEdges;
 
 	static readonly ConditionalWeakTable<ResolvedGraph, ConcurrentDictionary<string, PackageLayout>> Planned = new();
 
@@ -50,7 +56,7 @@ public sealed class PackageLayout
 		PackageLayout layout = new(folderName);
 		Dictionary<ResolvedPackage, List<string>> incoming = [];
 
-		foreach (ResolvedDependency edge in graph.All.SelectMany(owner => owner.Dependencies))
+		foreach (ResolvedDependency edge in graph.All.SelectMany(owner => owner.Dependencies).Where(edge => !edge.Relative))
 		{
 			if (!incoming.TryGetValue(edge.Package, out List<string>? names))
 			{
@@ -61,7 +67,9 @@ public sealed class PackageLayout
 			names.Add(edge.LinkName);
 		}
 
-		foreach (ResolvedDependency root in graph.Roots)
+		HashSet<ResolvedPackage> primary = graph.PrimaryPackages();
+
+		foreach (ResolvedDependency root in graph.Roots.Where(edge => !edge.Relative))
 		{
 			if (!layout.TryClaim(root.LinkName, root.Package, out ResolvedPackage? taken))
 			{
@@ -69,7 +77,7 @@ public sealed class PackageLayout
 			}
 		}
 
-		foreach (ResolvedPackage package in graph.All.Where(package => !layout.Folders.ContainsKey(package)))
+		foreach (ResolvedPackage package in primary.Where(package => !layout.Folders.ContainsKey(package)))
 		{
 			IEnumerable<string> wanted = incoming.GetValueOrDefault(package, [])
 				.Append(package.ShortName)
@@ -82,11 +90,11 @@ public sealed class PackageLayout
 
 		List<ResolvedPackage> isolated = [];
 
-		foreach (ResolvedPackage owner in graph.All)
+		foreach (ResolvedPackage owner in primary)
 		{
 			bool clashes = false;
 
-			foreach (ResolvedDependency edge in owner.Dependencies)
+			foreach (ResolvedDependency edge in owner.Dependencies.Where(edge => !edge.Relative))
 			{
 				if (!layout.TryClaim(edge.LinkName, edge.Package, out _))
 				{
@@ -105,7 +113,136 @@ public sealed class PackageLayout
 			layout.Isolate(owner);
 		}
 
+		layout.PlanRelativeCopies(primary);
+
 		return layout;
+	}
+
+	void PlanRelativeCopies(HashSet<ResolvedPackage> primary)
+	{
+		foreach ((ResolvedPackage package, string folder) in Folders)
+		{
+			placements[Normalize(folder)] = package;
+		}
+
+		foreach ((string alias, ResolvedPackage package) in Aliases)
+		{
+			placements[Normalize(alias)] = package;
+		}
+
+		foreach ((ResolvedPackage owner, Dictionary<string, ResolvedPackage> links) in PrivateLinks)
+		{
+			string top = Aliases.First(pair => pair.Value == owner).Key;
+
+			foreach ((string link, ResolvedPackage package) in links)
+			{
+				placements[Normalize($"{PrivateDirectory(top)}/{link}")] = package;
+			}
+		}
+
+		foreach (ResolvedPackage package in primary.OrderBy(package => Folders[package], StringComparer.Ordinal))
+		{
+			string folder = Folders[package];
+			EnsureDependencies(package, folder, ParentPath(folder), isCopy: false, new HashSet<ResolvedPackage> { package }, depth: 0);
+		}
+	}
+
+	void EnsureDependencies(ResolvedPackage package, string folder, string parent, bool isCopy, HashSet<ResolvedPackage> ancestors, int depth)
+	{
+		if (isCopy)
+		{
+			foreach (ResolvedDependency edge in package.Dependencies.Where(edge => !edge.Relative))
+			{
+				EnsureCopy(edge.Package, Combine(parent, edge.LinkName), parent, ancestors, depth, package);
+			}
+		}
+
+		foreach (ResolvedDependency edge in package.Dependencies.Where(edge => edge.Relative))
+		{
+			hasRelativeEdges = true;
+
+			string relativeParent = RelativeParentFolder(folder, parent, package.Manifest.Relative);
+			EnsureCopy(edge.Package, Combine(relativeParent, edge.LinkName), relativeParent, ancestors, depth, package);
+		}
+	}
+
+	void EnsureCopy(ResolvedPackage package, string folder, string parent, HashSet<ResolvedPackage> ancestors, int depth, ResolvedPackage owner)
+	{
+		string key = Normalize(folder);
+
+		if (placements.TryGetValue(key, out ResolvedPackage? existing))
+		{
+			if (existing.Id == package.Id && SameDependencies(existing, package))
+			{
+				return;
+			}
+
+			throw new CraterException(
+				$"{Fmt.Pkg(owner.Id)} needs {Fmt.Pkg(package.Id)} at {Fmt.File(key)}, " +
+				$"but {Fmt.Pkg(existing.Id)} is already there. Rename one of the dependencies with an alias.");
+		}
+
+		if (depth > 32)
+		{
+			throw new CraterException($"Relative dependencies of {Fmt.Pkg(owner.Id)} are nested too deeply (more than 32 levels).");
+		}
+
+		if (!ancestors.Add(package))
+		{
+			Out.Warn($"{Fmt.Pkg(owner.Id)} has a relative dependency cycle through {Fmt.Pkg(package.Id)}, stopped nesting at {Fmt.File(key)}");
+			return;
+		}
+
+		placements[key] = package;
+		RelativeCopies.Add(new PackageCopy(package, key, parent));
+
+		EnsureDependencies(package, key, parent, isCopy: true, new HashSet<ResolvedPackage>(ancestors), depth + 1);
+	}
+
+	static bool SameDependencies(ResolvedPackage left, ResolvedPackage right)
+	{
+		static IEnumerable<string> Entries(ResolvedPackage package) => package.Dependencies
+			.Select(edge => $"{(edge.Relative ? "relative" : "regular")}:{edge.LockEntry}")
+			.OrderBy(entry => entry, StringComparer.Ordinal);
+
+		return Entries(left).SequenceEqual(Entries(right), StringComparer.Ordinal);
+	}
+
+	static string RelativeParentFolder(string folder, string parent, string relative)
+	{
+		string path = Normalize(relative);
+
+		if (path.Length == 0)
+		{
+			return parent;
+		}
+
+		int slash = path.LastIndexOf('/');
+		string relativeParent = slash < 0 ? "" : path[..slash];
+
+		return Combine(folder, relativeParent);
+	}
+
+	static string ParentPath(string path)
+	{
+		int slash = path.LastIndexOf('/');
+
+		return slash < 0 ? "" : path[..slash];
+	}
+
+	static string Combine(string left, string right)
+	{
+		if (left.Length == 0)
+		{
+			return right;
+		}
+
+		return right.Length == 0 ? left : left + "/" + right;
+	}
+
+	static string Normalize(string path)
+	{
+		return path.Trim().Replace('\\', '/').Trim('/');
 	}
 
 	public static bool IsManaged(string folder)
@@ -129,6 +266,11 @@ public sealed class PackageLayout
 		if (patchFingerprint.Length > 0)
 		{
 			entries[Patches.MarkerKey] = patchFingerprint;
+		}
+
+		for (int index = 0; index < RelativeCopies.Count; index++)
+		{
+			entries[$"#copy:{index}"] = RelativeCopies[index].Folder;
 		}
 
 		Json.WriteText(Path.Combine(folder, MarkerFile), Json.Serialize(entries));
@@ -190,7 +332,9 @@ public sealed class PackageLayout
 		Aliases[top] = owner;
 		Folders[owner] = $"{PrivateDirectory(top)}/{top}";
 
-		PrivateLinks[owner] = owner.Dependencies.ToDictionary(edge => edge.LinkName, edge => edge.Package, StringComparer.Ordinal);
+		PrivateLinks[owner] = owner.Dependencies
+			.Where(edge => !edge.Relative)
+			.ToDictionary(edge => edge.LinkName, edge => edge.Package, StringComparer.Ordinal);
 	}
 
 	CraterException Clash(string name, ResolvedPackage wanted, ResolvedPackage taken)

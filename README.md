@@ -50,22 +50,23 @@ It started as a package manager like Wally or pesde, borrows ideas from Cargo an
 8. [Local and git dependencies](#local-and-git-dependencies), [Vendored dependencies](#vendored-dependencies)
 9. [Workspaces](#workspaces), [Monorepositories](#monorepositories), [Interfaces](#interfaces)
 10. [Realms and transitive dependencies](#realms-and-transitive-dependencies)
-11. [What gets installed](#what-gets-installed)
-12. [Editor integration](#editor-integration)
-13. [crater.lock](#craterlock)
-14. [Everyday commands](#everyday-commands)
-15. [Patching packages](#patching-packages)
-16. [Tools](#tools)
-17. [Aliases in game code](#aliases-in-game-code), [Live development](#live-development), [Azul](#azul)
-18. [Package reports](#package-reports)
-19. [The registry](#the-registry)
-20. [Publishing](#publishing)
-21. [The package website](#the-package-website)
-22. [Releasing crater](#releasing-crater)
-23. [Command reference](#command-reference)
-24. [Environment variables](#environment-variables)
-25. [Limitations](#limitations)
-26. [Source layout](#source-layout)
+11. [Relative dependencies](#relative-dependencies)
+12. [What gets installed](#what-gets-installed)
+13. [Editor integration](#editor-integration)
+14. [crater.lock](#craterlock)
+15. [Everyday commands](#everyday-commands)
+16. [Patching packages](#patching-packages)
+17. [Tools](#tools)
+18. [Aliases in game code](#aliases-in-game-code), [Live development](#live-development), [Azul](#azul)
+19. [Package reports](#package-reports)
+20. [The registry](#the-registry)
+21. [Publishing](#publishing)
+22. [The package website](#the-package-website)
+23. [Releasing crater](#releasing-crater)
+24. [Command reference](#command-reference)
+25. [Environment variables](#environment-variables)
+26. [Limitations](#limitations)
+27. [Source layout](#source-layout)
 
 ---
 
@@ -220,6 +221,8 @@ Every project and every package has a `crater.json`. `crater init` writes every 
   "import_client": ["beta/adof+0.12.44", "Promise:evaera/promise^4", "team#mystudio/combat^1"],
   "import_server": ["dep/dependency^"],
   "import_develop": ["roblox/testez^0.4"],
+  "import_relative": ["bebra/zxc^1"],
+  "relative": "src",
   "overrides": ["evaera/promise^4.1.0"],
 
   "workspace": ["packages/*"],
@@ -251,6 +254,7 @@ Every project and every package has a `crater.json`. `crater init` writes every 
 | `definition_priority` | Load priority of the package's `.d.luau` files in [lunaut](#editor-integration): higher loads first. Set it on a package whose types others extend. Unset leaves the `--!priority` line of the file, or `0`. |
 | `definition_show_as_module` | `true` makes lunaut show the types of the package's `.d.luau` files as a module named after the package: `core.pointer` instead of `pointer`. |
 | `import_client`, `import_server`, `import_develop` | Dependencies, see [Dependency syntax](#dependency-syntax). |
+| `import_relative`, `relative` | Dependencies a package expects next to its code, see [Relative dependencies](#relative-dependencies). |
 | `overrides` | Force one version (or a local or git copy) of a package for the whole tree. See [overrides](#one-copy-per-package-and-overrides). |
 | `vendor_packages` | Internal dependencies the package embeds instead of the consumer installing them: `{ "import_client": [...], "import_server": [...], "import_develop": [...] }`. See [Vendored dependencies](#vendored-dependencies). |
 | `package_root` | Folder to pack and publish instead of the project folder, for example `"bin/core"` with a build output. See [Publishing a build](#publishing-a-build). |
@@ -614,9 +618,48 @@ Each list is resolved on its own, into its own folder.
 
 ---
 
+## Relative dependencies
+
+Some packages are written to find their dependencies at a fixed relative path, for example `require("../dep")` from `src/init.luau`. Such a package lists them in `import_relative` and says where its code lives with `relative`:
+
+```json
+{
+  "path_to_main": "src/init.luau",
+  "relative": "src",
+  "import_relative": ["dep/dependency^1"]
+}
+```
+
+`relative` is a folder inside the package, relative to `crater.json`; an empty value or `"."` means the package root. Dependencies from `import_relative` are installed in the parent of that folder, so the code above finds `dep` at `../dep`:
+
+```
+Packages/
+  my-package/
+    src/            the package code, from "relative": "src"
+      init.luau     require("../dep")
+    dep/            the import_relative dependency
+```
+
+If `default.project.json` points at a folder, for example `{"name":"lib","tree":{"$path":"src"}}`, publish lifts that folder's contents to the package root. Write `relative` as it is in your source tree (`src/alpha/beta`); crater rewrites it to the lifted path (`alpha/beta`) before packing, so the installed copy keeps the same layout.
+
+An empty `relative` is the only mode that puts dependencies next to the package folder instead of inside it: the package sits at `Packages/my-package` and `dep` at `Packages/dep`. This is handy when the whole install folder is mapped into the game at once, but the code using `require("../dep")` must then be at the package root; `relative` cannot climb above the package.
+
+The rules are:
+
+- The path is always relative to the package's own folder, so the same layout works in the registry and in your project.
+- `relative` must stay inside the package: `..` and absolute paths are rejected.
+- `import_relative` is installed for every realm, like a shared dependency. Its dependencies are installed next to it, so transitive dependencies keep working.
+- Each package gets its own copy of a relative dependency. Two packages can use different versions, or the same name under different aliases, without touching each other. Removing one package only removes the copies it owned; a copy still needed by another package stays.
+- A package that only uses `import_relative` still gets its regular `import_client` / `import_server` dependencies next to it as usual.
+- `import_relative` describes dependencies of a package. In the project you run `crater install` in, it is skipped with a warning; it takes effect when that project is published and installed as a dependency. Use `import_client` / `import_server` for the project's own dependencies.
+
+`crater add <spec> --relative` adds to `import_relative`; add `--relative=src` to also set `relative`. `crater remove <name> --relative` removes from `import_relative` only. Use these to prepare a package manifest; test the result by installing the package into another project.
+
+---
+
 ## What gets installed
 
-The folder is flat: every package is a normal folder, one copy each, no `_Index` and no versions in names.
+The folder is flat: every package is a normal folder, one copy each, no `_Index` and no versions in names. Relative dependencies are the exception: their copies live next to the code that expects them, inside the owning package (see [Relative dependencies](#relative-dependencies)).
 
 ```
 Packages/

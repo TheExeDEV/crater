@@ -42,35 +42,79 @@ public static class InstallSummary
 
 	static List<Change> Compare(LockFile previous, LockFile next)
 	{
-		Dictionary<(string, string), LockedPackage> before = previous.Packages.ToDictionary(package => (package.Realm, package.Name));
-		Dictionary<(string, string), LockedPackage> after = next.Packages.ToDictionary(package => (package.Realm, package.Name));
+		Dictionary<(string Realm, string Name), List<LockedPackage>> before = previous.Packages
+			.GroupBy(package => (package.Realm, package.Name))
+			.ToDictionary(group => group.Key, group => group.ToList());
+		Dictionary<(string Realm, string Name), List<LockedPackage>> after = next.Packages
+			.GroupBy(package => (package.Realm, package.Name))
+			.ToDictionary(group => group.Key, group => group.ToList());
 		List<Change> changes = [];
 
-		foreach (((string realm, string name), LockedPackage package) in after)
+		foreach (((string realm, string name), List<LockedPackage> packages) in after)
 		{
-			if (!before.TryGetValue((realm, name), out LockedPackage? old))
+			if (!before.TryGetValue((realm, name), out List<LockedPackage>? old))
 			{
-				changes.Add(new Change(ChangeKind.Added, realm, name, null, package.Version));
+				foreach (LockedPackage package in packages.DistinctBy(package => package.Id))
+				{
+					changes.Add(new Change(ChangeKind.Added, realm, name, null, package.Version));
+				}
+
 				continue;
 			}
 
-			if (old.Version != package.Version)
+			if (old.Count == 1 && packages.Count == 1)
 			{
-				changes.Add(new Change(VersionDirection(old.Version, package.Version), realm, name, old.Version, package.Version));
+				LockedPackage previousPackage = old[0];
+				LockedPackage package = packages[0];
+
+				if (previousPackage.Version != package.Version)
+				{
+					changes.Add(new Change(VersionDirection(previousPackage.Version, package.Version), realm, name, previousPackage.Version, package.Version));
+				}
+				else if (previousPackage.Sha256 != package.Sha256)
+				{
+					changes.Add(new Change(ChangeKind.Changed, realm, name, package.Version, package.Version));
+				}
+
 				continue;
 			}
 
-			if (old.Sha256 != package.Sha256)
+			Dictionary<string, LockedPackage> oldById = old
+				.DistinctBy(package => package.Id)
+				.ToDictionary(package => package.Id);
+			Dictionary<string, LockedPackage> newById = packages
+				.DistinctBy(package => package.Id)
+				.ToDictionary(package => package.Id);
+
+			foreach ((string id, LockedPackage package) in newById)
 			{
-				changes.Add(new Change(ChangeKind.Changed, realm, name, old.Version, package.Version));
+				if (!oldById.TryGetValue(id, out LockedPackage? previousPackage))
+				{
+					changes.Add(new Change(ChangeKind.Added, realm, name, null, package.Version));
+				}
+				else if (previousPackage.Sha256 != package.Sha256)
+				{
+					changes.Add(new Change(ChangeKind.Changed, realm, name, package.Version, package.Version));
+				}
+			}
+
+			foreach ((string id, LockedPackage package) in oldById)
+			{
+				if (!newById.ContainsKey(id))
+				{
+					changes.Add(new Change(ChangeKind.Removed, realm, name, package.Version, null));
+				}
 			}
 		}
 
-		foreach (((string realm, string name), LockedPackage package) in before)
+		foreach (((string realm, string name), List<LockedPackage> packages) in before)
 		{
 			if (!after.ContainsKey((realm, name)))
 			{
-				changes.Add(new Change(ChangeKind.Removed, realm, name, package.Version, null));
+				foreach (LockedPackage package in packages.DistinctBy(package => package.Id))
+				{
+					changes.Add(new Change(ChangeKind.Removed, realm, name, package.Version, null));
+				}
 			}
 		}
 

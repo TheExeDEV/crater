@@ -25,14 +25,25 @@ public static class Layout
 
 			string folder = project.Config.FolderFor(graph.Realm);
 			PackageLayout layout = PackageLayout.Plan(graph, folder);
+			HashSet<ResolvedPackage> primary = graph.PrimaryPackages();
 
-			foreach (ResolvedPackage package in graph.All)
+			foreach (ResolvedPackage package in primary)
 			{
 				string content = $"{folder}/{layout.Folders[package]}";
 
 				foreach ((string definition, DefinitionFile? options) in DefinitionsOf(project, package, content))
 				{
 					yield return (package, Path.GetFileName(layout.Folders[package]), $"{content}/{definition}", options);
+				}
+			}
+
+			foreach (PackageCopy copy in layout.RelativeCopies)
+			{
+				string content = $"{folder}/{copy.Folder}";
+
+				foreach (string definition in DefinitionsOf(project, copy.Package, content))
+				{
+					yield return (copy.Package, Path.GetFileName(copy.Folder), $"{content}/{definition}");
 				}
 			}
 		}

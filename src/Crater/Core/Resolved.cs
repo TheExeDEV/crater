@@ -21,7 +21,7 @@ public sealed class ResolvedPackage
 	public override string ToString() => Id;
 }
 
-public sealed record ResolvedDependency(string LinkName, ResolvedPackage Package)
+public sealed record ResolvedDependency(string LinkName, ResolvedPackage Package, bool Relative = false)
 {
 	public bool IsAliased => LinkName != Package.ShortName;
 
@@ -53,4 +53,25 @@ public sealed class ResolvedGraph
 	public static ResolvedGraph Empty(Realm realm) => new() { Realm = realm };
 
 	public ResolvedGraph AsVendor(string folder) => new() { Realm = Realm, Roots = Roots, All = All, Notes = Notes, VendorFolder = folder };
+
+	public HashSet<ResolvedPackage> PrimaryPackages()
+	{
+		HashSet<ResolvedPackage> primary = [];
+		Queue<ResolvedPackage> queue = new(Roots.Where(edge => !edge.Relative).Select(edge => edge.Package));
+
+		while (queue.TryDequeue(out ResolvedPackage? package))
+		{
+			if (!primary.Add(package))
+			{
+				continue;
+			}
+
+			foreach (ResolvedDependency edge in package.Dependencies.Where(edge => !edge.Relative))
+			{
+				queue.Enqueue(edge.Package);
+			}
+		}
+
+		return primary;
+	}
 }

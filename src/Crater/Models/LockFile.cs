@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Crater.Core;
 using Crater.Registry;
 using Crater.Util;
+using Crater.Versioning;
 
 namespace Crater.Models;
 
@@ -131,7 +132,13 @@ public sealed class LockFile
 		return packages
 			.Where(package => package.Source is null)
 			.GroupBy(package => package.Name)
-			.ToDictionary(group => group.Key, group => group.First().Version);
+			.ToDictionary(
+				group => group.Key,
+				group => group
+					.OrderByDescending(package => package.Primary)
+					.ThenByDescending(package => SemVer.TryParse(package.Version, out SemVer version) ? version : new SemVer(0, 0, 0))
+					.First()
+					.Version);
 	}
 
 	public Dictionary<string, string> LockedCommits()
@@ -176,9 +183,11 @@ public sealed class LockFile
 				continue;
 			}
 
-			foreach (ResolvedPackage package in graph.All.OrderBy(package => package.Name, StringComparer.Ordinal))
+			HashSet<ResolvedPackage> primary = graph.PrimaryPackages();
+
+			foreach (ResolvedPackage package in graph.All.OrderBy(package => package.Name, StringComparer.Ordinal).ThenBy(package => package.Version))
 			{
-				entries.Add(LockedPackage.From(realm, graph, package, projectDirectory));
+				entries.Add(LockedPackage.From(realm, graph, package, projectDirectory, primary.Contains(package)));
 			}
 		}
 
@@ -192,6 +201,7 @@ public sealed class LockedPackage
 	[JsonPropertyName("name")] public string Name { get; set; } = "";
 	[JsonPropertyName("version")] public string Version { get; set; } = "";
 	[JsonPropertyName("direct")] public bool Direct { get; set; }
+	[JsonPropertyName("primary")] public bool Primary { get; set; } = true;
 	[JsonPropertyName("links")] public List<string>? Links { get; set; }
 	[JsonPropertyName("registry")] public string? Registry { get; set; }
 	[JsonPropertyName("source")] public string? Source { get; set; }
@@ -203,7 +213,7 @@ public sealed class LockedPackage
 
 	[JsonIgnore] public string ShortName => Name[(Name.IndexOf('/') + 1)..];
 
-	public static LockedPackage From(Realm realm, ResolvedGraph graph, ResolvedPackage package, string projectDirectory)
+	public static LockedPackage From(Realm realm, ResolvedGraph graph, ResolvedPackage package, string projectDirectory, bool primary = true)
 	{
 		List<ResolvedDependency> rootEdges = graph.Roots.Where(edge => edge.Package == package).ToList();
 		bool anyAliased = rootEdges.Any(edge => edge.IsAliased);
@@ -214,6 +224,7 @@ public sealed class LockedPackage
 			Name = package.Name,
 			Version = package.Version.ToString(),
 			Direct = rootEdges.Count > 0,
+			Primary = primary,
 			Links = anyAliased ? rootEdges.Select(edge => edge.LinkName).ToList() : null,
 			Sha256 = package.Release.Sha256,
 			Dependencies = package.Dependencies

@@ -14,6 +14,7 @@ public sealed class ResolutionContext
 	readonly SourceSet sources;
 	readonly Dictionary<string, DependencySpec> overrides;
 	readonly Resolver resolver = new();
+	bool warnedRelative;
 
 	public ResolutionContext(Project project, LockFile lockFile, ISet<string>? update)
 	{
@@ -46,6 +47,15 @@ public sealed class ResolutionContext
 		List<DependencySpec> roots = project.Manifest.DepsFor(realm)
 			.Select(raw => DependencySpec.Parse(raw, $"{realm.ManifestField()} in {Manifest.FileName}"))
 			.ToList();
+
+		if (project.Manifest.ImportRelative.Count > 0 && !warnedRelative)
+		{
+			warnedRelative = true;
+
+			Out.Warn(
+				$"{Fmt.Val("import_relative")} in {Fmt.File(Manifest.FileName)} only applies when this project is installed as a package. " +
+				$"It is skipped for the project's own install; use {Fmt.Val("import_client")} / {Fmt.Val("import_server")} for your own dependencies.");
+		}
 
 		if (roots.Count == 0)
 		{
