@@ -58,8 +58,8 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 			.Where(pair => !pair.Key.StartsWith('#'))
 			.ToDictionary(pair => pair.Key, pair => pair.Value);
 
-		bool sameVersions = installed.Count == graph.All.Count &&
-			graph.All.All(package => installed.GetValueOrDefault(package.Id) == layout.Folders[package]);
+		bool sameVersions = installed.Count == primary.Count &&
+			primary.All(package => installed.GetValueOrDefault(package.Id) == layout.Folders[package]);
 
 		if (!sameVersions)
 		{
@@ -126,7 +126,7 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 
 		if (layout.HasRelative)
 		{
-			BuildWithRelative(graph, archives, folderName, folder, layout);
+			BuildWithRelative(graph, prepared, folderName, folder, layout);
 			return;
 		}
 
@@ -185,7 +185,7 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 		Report(graph.All.Where(changed.Contains), extracted, layout, folder);
 	}
 
-	void BuildWithRelative(ResolvedGraph graph, IReadOnlyDictionary<ResolvedPackage, byte[]> archives, string folderName, string folder, PackageLayout layout)
+	void BuildWithRelative(ResolvedGraph graph, IReadOnlyDictionary<ResolvedPackage, string> prepared, string folderName, string folder, PackageLayout layout)
 	{
 		string action = Directory.Exists(folder) ? "Rebuild" : "Create";
 		string list = string.Join(", ", graph.All.Select(package => Fmt.Pkg(package.Id)));
@@ -220,13 +220,13 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 				index++;
 
 				Directory.CreateDirectory(stage);
-				Packer.Extract(archives[package], stage, package.Id);
+				CopyDirectory(prepared[package], stage);
 
 				string stageName = layout.Folders.TryGetValue(package, out string? primaryFolder)
 					? Path.GetFileName(primaryFolder)
 					: CopyName(layout, package);
 
-				PackageFiles.Prepare(package.Id, stage, stageName, package.Manifest, quiet: false);
+				PackageFiles.NameRojoProject(stage, stageName);
 				Patches.Apply(project, package, stage);
 
 				PackageEntry entry = PackageEntry.Analyze(stage, package.Manifest.PathToMain, package.Name);

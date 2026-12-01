@@ -41,9 +41,9 @@ public static class Layout
 			{
 				string content = $"{folder}/{copy.Folder}";
 
-				foreach (string definition in DefinitionsOf(project, copy.Package, content))
+				foreach ((string definition, DefinitionFile? options) in DefinitionsOf(project, copy.Package, content))
 				{
-					yield return (copy.Package, Path.GetFileName(copy.Folder), $"{content}/{definition}");
+					yield return (copy.Package, Path.GetFileName(copy.Folder), $"{content}/{definition}", options);
 				}
 			}
 		}
