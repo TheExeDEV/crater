@@ -80,6 +80,20 @@
       "type": "boolean",
       "description": "true lets crater publish send this package. Keep false for games and plugins that are never published."
     },
+    "publish_also_in": {
+      "description": "Extra registries crater publish sends the package to after registry: a name (crater, wally, pesde, forest, ember or one from registries), a URL or a folder, or a list of them. Versions already present in an extra registry are skipped.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "registries": {
       "type": "object",
       "additionalProperties": {
@@ -149,6 +163,14 @@
     "import_develop": {
       "$ref": "#/definitions/dependencies",
       "description": "Dependencies only for development (tests, tools), installed into the dev folder and never passed on to projects that use this package."
+    },
+    "import_relative": {
+      "$ref": "#/definitions/dependencies",
+      "description": "Dependencies the package expects at a fixed relative path next to its code, for example require(\"../dep\"). They are installed next to the folder named by relative and always kept out of .gitignore and .craterignore. In the project itself they are installed too, for its own development."
+    },
+    "relative": {
+      "type": "string",
+      "description": "Folder inside the package where its code lives, relative to crater.json. Dependencies from import_relative are installed in the parent of this folder. Empty or \".\" means the package root. It must stay inside the package."
     },
     "vendor_packages": {
       "type": "object",

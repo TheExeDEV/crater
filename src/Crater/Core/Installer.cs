@@ -25,6 +25,7 @@ public sealed class Installer(Project project, Prompter prompt, bool locked = fa
 
 		if (update is null && InstallState.IsCurrent(project, oldLock))
 		{
+			Layout.IgnoreRelative(project, PackageLayout.ProjectRelativeFolders(project.Manifest));
 			InstallSummary.Print(oldLock, oldLock, watch.Elapsed);
 			AfterInstall(project, prompt);
 			return;
@@ -102,7 +103,10 @@ public sealed class Installer(Project project, Prompter prompt, bool locked = fa
 			RojoSourcemap.Refresh(project);
 		}
 
+		List<string> relativeFolders = PackageLayout.ProjectRelativeFolders(project.Manifest);
+
 		Layout.IgnoreVendor(project, vendor.Values.Where(graph => graph.All.Count > 0).Select(graph => graph.VendorFolder!).ToList(), prompt);
+		Layout.IgnoreRelative(project, relativeFolders);
 
 		WriteLock(newLock);
 		InstallSummary.Print(oldLock, newLock, watch.Elapsed);

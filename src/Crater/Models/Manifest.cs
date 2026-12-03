@@ -29,6 +29,15 @@ public sealed partial class Manifest : IJsonOnDeserialized
 
 	[JsonIgnore] public string RegistryLocation => RegistryLocations.FirstOrDefault() ?? "";
 
+	[JsonPropertyName("publish_also_in")]
+	[JsonConverter(typeof(StringOrListConverter))]
+	public List<string> PublishAlsoIn { get; set; } = [];
+
+	[JsonIgnore]
+	public List<string> PublishAlsoInLocations => PublishAlsoIn
+		.Select(entry => Crater.Registry.NamedRegistries.IsKnownName(entry, this) ? Crater.Registry.NamedRegistries.Location(entry, this) : entry)
+		.ToList();
+
 	[JsonPropertyName("can_publish")] public bool CanPublish { get; set; }
 	[JsonPropertyName("registries")] public Dictionary<string, string>? Registries { get; set; }
 	[JsonPropertyName("import_to")] public string ImportTo { get; set; } = "shared";

@@ -111,24 +111,35 @@ public static class InstallState
 		}
 
 		string folder = project.Abs(folderName);
+		Dictionary<string, string> marker = PackageLayout.ReadMarker(folder);
 
 		if (ids.Count == 0)
 		{
-			return !PackageLayout.IsManaged(folder);
+			if (!PackageLayout.IsManaged(folder))
+			{
+				return true;
+			}
+
+			if (marker.Keys.Any(key => !key.StartsWith('#')) ||
+				marker.GetValueOrDefault(Patches.MarkerKey, "") != Patches.Fingerprint(project, allIds))
+			{
+				return false;
+			}
 		}
-
-		Dictionary<string, string> marker = PackageLayout.ReadMarker(folder);
-		string patches = marker.GetValueOrDefault(Patches.MarkerKey, "");
-		HashSet<string> installed = marker.Keys.Where(key => !key.StartsWith('#')).ToHashSet();
-
-		if (!installed.SetEquals(ids) || patches != Patches.Fingerprint(project, allIds))
+		else
 		{
-			return false;
-		}
+			string patches = marker.GetValueOrDefault(Patches.MarkerKey, "");
+			HashSet<string> installed = marker.Keys.Where(key => !key.StartsWith('#')).ToHashSet();
 
-		if (!marker.Where(pair => !pair.Key.StartsWith('#')).All(pair => Directory.Exists(Path.Combine(folder, pair.Value))))
-		{
-			return false;
+			if (!installed.SetEquals(ids) || patches != Patches.Fingerprint(project, allIds))
+			{
+				return false;
+			}
+
+			if (!marker.Where(pair => !pair.Key.StartsWith('#')).All(pair => Directory.Exists(Path.Combine(folder, pair.Value))))
+			{
+				return false;
+			}
 		}
 
 		return marker

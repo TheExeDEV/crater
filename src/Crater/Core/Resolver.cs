@@ -9,6 +9,10 @@ public sealed class ResolveRequest
 {
 	public required Realm Realm { get; init; }
 	public required IReadOnlyList<DependencySpec> Roots { get; init; }
+	/// <summary>Dependencies of the project itself from <c>import_relative</c>.</summary>
+	public IReadOnlyList<DependencySpec> RelativeRoots { get; init; } = [];
+	/// <summary>The project's own <c>relative</c> folder, where its relative copies are placed.</summary>
+	public string RootRelative { get; init; } = "";
 	public IRegistry? DefaultRegistry { get; init; }
 	public IReadOnlyDictionary<string, string> Preferred { get; init; } = new Dictionary<string, string>();
 	public IReadOnlyDictionary<string, DependencySpec> Overrides { get; init; } = new Dictionary<string, DependencySpec>();
@@ -30,9 +34,11 @@ public sealed class Resolver
 	{
 		Session session = new(request);
 
-		CheckLinkNames(request.Roots, RootOwner, null);
+		List<DependencySpec> roots = request.Roots.Concat(request.RelativeRoots).ToList();
 
-		foreach (DependencySpec spec in request.Roots)
+		CheckLinkNames(roots, RootOwner, null);
+
+		foreach (DependencySpec spec in roots)
 		{
 			session.AddConstraint(spec, RootOwner, request.DefaultRegistry);
 		}
@@ -382,6 +388,11 @@ public sealed class Resolver
 				.Select(spec => new ResolvedDependency(spec.LinkName, Node(spec.FullName)))
 				.ToList();
 
+			List<ResolvedDependency> relativeRoots = request.RelativeRoots
+				.DistinctBy(spec => spec.LinkName, StringComparer.OrdinalIgnoreCase)
+				.Select(spec => new ResolvedDependency(spec.LinkName, Node(spec.FullName), Relative: true))
+				.ToList();
+
 			Validate(nodes);
 
 			List<ResolvedPackage> all = [.. nodes.Values];
@@ -394,12 +405,13 @@ public sealed class Resolver
 			return new ResolvedGraph
 			{
 				Realm = request.Realm,
-				Roots = roots,
+				Roots = roots.Concat(relativeRoots).ToList(),
 				All = all
 					.OrderBy(node => node.Name, StringComparer.Ordinal)
 					.ThenBy(node => node.Version)
 					.ToList(),
 				Notes = OverrideNotes(nodes),
+				RelativePath = request.RootRelative,
 			};
 		}
 
@@ -452,7 +464,7 @@ public sealed class Resolver
 
 		void Validate(Dictionary<string, ResolvedPackage> nodes)
 		{
-			foreach (DependencySpec spec in request.Roots)
+			foreach (DependencySpec spec in request.Roots.Concat(request.RelativeRoots))
 			{
 				SemVer chosen = nodes[spec.FullName].Version;
 

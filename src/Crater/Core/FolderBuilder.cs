@@ -196,6 +196,8 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 			throw new CraterException("Installation cancelled.");
 		}
 
+		RemoveRootCopies(folder);
+
 		if (Directory.Exists(folder))
 		{
 			Directory.Delete(folder, recursive: true);
@@ -254,12 +256,22 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 
 				if (Directory.Exists(destination) || File.Exists(destination) || File.Exists(destination + ".luau"))
 				{
-					throw new CraterException(
-						$"{Fmt.Pkg(copy.Package.Id)} needs to be at {Fmt.File(copy.Folder)}, but that path is already used. " +
-						$"Rename the dependency with an alias.");
+					if (!IsManagedCopy(destination))
+					{
+						throw new CraterException(
+							$"{Fmt.Pkg(copy.Package.Id)} needs to be at {Fmt.File(copy.Folder)}, but that path is already used. " +
+							$"Rename the dependency with an alias.");
+					}
+
+					Directory.Delete(destination, recursive: true);
 				}
 
 				CopyDirectory(staged[copy.Package], destination);
+
+				if (copy.ProjectFolder is not null)
+				{
+					File.WriteAllText(Path.Combine(destination, PackageLayout.RelativeCopyMarkerFile), copy.Package.Id);
+				}
 			}
 		}
 		finally
@@ -337,6 +349,7 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 			return;
 		}
 
+		RemoveRootCopies(folder);
 		Directory.Delete(folder, recursive: true);
 
 		string? parent = Path.GetDirectoryName(folder);
@@ -345,6 +358,44 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 		{
 			Directory.Delete(parent);
 		}
+	}
+
+	void RemoveRootCopies(string folder)
+	{
+		foreach ((string key, string value) in PackageLayout.ReadMarker(folder))
+		{
+			if (!key.StartsWith("#copy:", StringComparison.Ordinal) || !IsOutside(value))
+			{
+				continue;
+			}
+
+			string destination = Path.GetFullPath(Path.Combine(folder, value));
+			string root = Path.GetFullPath(project.Directory).TrimEnd(Path.DirectorySeparatorChar);
+
+			if (!destination.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+			{
+				continue;
+			}
+
+			if (Directory.Exists(destination))
+			{
+				Directory.Delete(destination, recursive: true);
+			}
+			else if (File.Exists(destination))
+			{
+				File.Delete(destination);
+			}
+		}
+	}
+
+	static bool IsOutside(string folder)
+	{
+		return folder == ".." || folder.StartsWith("../", StringComparison.Ordinal) || folder.StartsWith("..\\", StringComparison.Ordinal);
+	}
+
+	static bool IsManagedCopy(string destination)
+	{
+		return Directory.Exists(destination) && File.Exists(Path.Combine(destination, PackageLayout.RelativeCopyMarkerFile));
 	}
 
 	static void EnsureManaged(string field, string folderName, string folder)

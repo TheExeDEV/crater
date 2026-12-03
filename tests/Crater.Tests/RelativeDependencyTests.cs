@@ -196,6 +196,39 @@ public sealed class RelativeDependencyTests : IDisposable
 	}
 
 	[Fact]
+	public void PublishAlsoInSendsThePackageToAdditionalRegistries()
+	{
+		Directory.CreateDirectory(Path.Combine(root, "registry2"));
+
+		string package = Package("t/dep", [], new() { ["init.luau"] = "return \"dep\"\n" }, manifest =>
+			manifest["publish_also_in"] = new JsonArray("../registry2"));
+
+		Assert.Equal(0, Crater(package, "publish", "-y"));
+
+		Assert.True(File.Exists(Path.Combine(root, "registry", "t", "dep", "index.json")));
+		Assert.True(File.Exists(Path.Combine(root, "registry2", "t", "dep", "index.json")));
+	}
+
+	[Fact]
+	public void PublishAlsoInSkipsVersionsAnExtraRegistryAlreadyHas()
+	{
+		Directory.CreateDirectory(Path.Combine(root, "registry2"));
+
+		string package = Package("t/dep", [], new() { ["init.luau"] = "return \"dep\"\n" }, manifest =>
+			manifest["registry"] = "../registry2");
+
+		Assert.Equal(0, Crater(package, "publish", "-y"));
+
+		JsonObject manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(package, "crater.json")))!.AsObject();
+		manifest["registry"] = "../registry";
+		manifest["publish_also_in"] = new JsonArray("../registry2");
+		File.WriteAllText(Path.Combine(package, "crater.json"), manifest.ToJsonString());
+
+		Assert.Equal(0, Crater(package, "publish", "-y"));
+		Assert.True(File.Exists(Path.Combine(root, "registry", "t", "dep", "index.json")));
+	}
+
+	[Fact]
 	public void AddRelativeWritesTheManifestFields()
 	{
 		Assert.Equal(0, Crater(Package("t/dep", [], new() { ["init.luau"] = "return \"dep\"\n" }), "publish", "-y"));
@@ -211,7 +244,7 @@ public sealed class RelativeDependencyTests : IDisposable
 	}
 
 	[Fact]
-	public void RootRelativeDependenciesAreSkippedForTheProjectItself()
+	public void RootRelativeDependenciesAreInstalledForTheProjectItself()
 	{
 		Assert.Equal(0, Crater(Package("t/dep", [], new() { ["init.luau"] = "return \"dep\"\n" }), "publish", "-y"));
 
@@ -223,8 +256,60 @@ public sealed class RelativeDependencyTests : IDisposable
 
 		Assert.Equal(0, Crater(game, "install", "-y"));
 
+		Assert.True(File.Exists(Path.Combine(game, "dep", "init.luau")));
 		Assert.False(Directory.Exists(Path.Combine(game, "Packages", "dep")));
+		Assert.Contains("dep/", File.ReadAllText(Path.Combine(game, ".gitignore")));
+		Assert.Contains("dep/", File.ReadAllText(Path.Combine(game, ".craterignore")));
+		Assert.Equal(0, Crater(game, "doctor"));
+
+		Dictionary<string, string> marker = PackageLayout.ReadMarker(Path.Combine(game, "Packages"));
+		Assert.Contains(marker.Values, value => value == "../dep");
+
+		File.Delete(Path.Combine(game, ".gitignore"));
+		File.Delete(Path.Combine(game, ".craterignore"));
+
+		Assert.Equal(0, Crater(game, "install", "-y"));
+		Assert.Equal(marker, PackageLayout.ReadMarker(Path.Combine(game, "Packages")));
+		Assert.Contains("dep/", File.ReadAllText(Path.Combine(game, ".gitignore")));
+		Assert.Contains("dep/", File.ReadAllText(Path.Combine(game, ".craterignore")));
+
+		Assert.Equal(0, Crater(game, "remove", "t/dep", "--relative", "-y"));
 		Assert.False(Directory.Exists(Path.Combine(game, "dep")));
+	}
+
+	[Fact]
+	public void RootRelativeDependenciesWithANestedCodeFolderStayNextToIt()
+	{
+		Assert.Equal(0, Crater(Package("t/dep", [], new() { ["init.luau"] = "return \"dep\"\n" }), "publish", "-y"));
+
+		string game = Package("t/game", [], new() { ["src/lib/init.luau"] = "return require(script.Parent.Parent.dep)\n" }, manifest =>
+		{
+			manifest["path_to_main"] = "src/lib/init.luau";
+			SetRelative(manifest, "src/lib", "t/dep^1");
+		});
+
+		Assert.Equal(0, Crater(game, "install", "-y"));
+
+		Assert.True(File.Exists(Path.Combine(game, "src", "dep", "init.luau")));
+		Assert.False(Directory.Exists(Path.Combine(game, "dep")));
+		Assert.Contains("src/dep/", File.ReadAllText(Path.Combine(game, ".gitignore")));
+		Assert.Contains("src/dep/", File.ReadAllText(Path.Combine(game, ".craterignore")));
+		Assert.Equal(0, Crater(game, "doctor"));
+	}
+
+	[Fact]
+	public void RootRelativeDependenciesWithoutACodeFolderStayAtTheProjectRoot()
+	{
+		Assert.Equal(0, Crater(Package("t/dep", [], new() { ["init.luau"] = "return \"dep\"\n" }), "publish", "-y"));
+
+		string game = Package("t/game", [], new() { ["init.luau"] = "return require(script.Parent.Parent.dep)\n" }, manifest =>
+			SetRelative(manifest, "", "t/dep^1"));
+
+		Assert.Equal(0, Crater(game, "install", "-y"));
+
+		Assert.True(File.Exists(Path.Combine(game, "dep", "init.luau")));
+		Assert.Contains("dep/", File.ReadAllText(Path.Combine(game, ".gitignore")));
+		Assert.Contains("dep/", File.ReadAllText(Path.Combine(game, ".craterignore")));
 	}
 
 	[Fact]

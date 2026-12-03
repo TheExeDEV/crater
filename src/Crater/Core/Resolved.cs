@@ -48,11 +48,22 @@ public sealed class ResolvedGraph
 	public List<string> Notes { get; init; } = [];
 	public string? VendorFolder { get; init; }
 
+	/// <summary>The project's own <c>relative</c> folder, used to place its <c>import_relative</c> copies.</summary>
+	public string RelativePath { get; init; } = "";
+
 	public bool IsVendor => VendorFolder is not null;
 
 	public static ResolvedGraph Empty(Realm realm) => new() { Realm = realm };
 
-	public ResolvedGraph AsVendor(string folder) => new() { Realm = Realm, Roots = Roots, All = All, Notes = Notes, VendorFolder = folder };
+	public ResolvedGraph AsVendor(string folder) => new()
+	{
+		Realm = Realm,
+		Roots = Roots,
+		All = All,
+		Notes = Notes,
+		VendorFolder = folder,
+		RelativePath = RelativePath,
+	};
 
 	public HashSet<ResolvedPackage> PrimaryPackages()
 	{
