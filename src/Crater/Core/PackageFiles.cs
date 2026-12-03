@@ -230,6 +230,14 @@ public static class PackageFiles
 
 		if (lifted is not null)
 		{
+			string relative = AdjustRelative(manifest.Relative, lifted);
+
+			if (relative != manifest.Relative)
+			{
+				Note(quiet, $"  {id}: relative = {Fmt.Val(manifest.Relative)} -> {Fmt.Val(relative)} after lifting {Fmt.Val(lifted)}");
+				manifest.Relative = relative;
+			}
+
 			string Lift(string path) => path.StartsWith(lifted + "/", StringComparison.Ordinal) ? path[(lifted.Length + 1)..] : path;
 
 			definitions = definitions.Select(Lift).ToList();
@@ -307,6 +315,29 @@ public static class PackageFiles
 		File.Delete(Path.Combine(content, PackageEntry.RojoProject));
 
 		return target;
+	}
+
+	static string AdjustRelative(string relative, string lifted)
+	{
+		string path = Links.NormalizeRelative(relative);
+		string prefix = Links.NormalizeRelative(lifted);
+
+		if (prefix.Length == 0)
+		{
+			return relative;
+		}
+
+		if (path.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+		{
+			return "";
+		}
+
+		if (path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+		{
+			return path[(prefix.Length + 1)..];
+		}
+
+		return relative;
 	}
 
 	static void RemoveEmptyParents(string root, string directory)

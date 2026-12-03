@@ -48,6 +48,13 @@ public static class InstallState
 			}
 		}
 
+		builder.Append("relative_path ").Append(manifest.Relative).Append('\n');
+
+		foreach (string dependency in manifest.ImportRelative)
+		{
+			builder.Append("relative ").Append(dependency).Append('\n');
+		}
+
 		builder.Append("scripts ").Append(manifest.ScriptsBlocked).Append(' ').Append(string.Join(',', manifest.ScriptsAllowedFrom)).Append('\n');
 
 		foreach (string item in manifest.Overrides ?? [])
@@ -69,15 +76,25 @@ public static class InstallState
 
 		foreach (Realm realm in Realms.All)
 		{
-			if (!FolderMatches(project, project.Config.TryFolderFor(realm), lockFile.For(realm).Select(package => package.Id).ToList()))
+			List<LockedPackage> locked = lockFile.For(realm).ToList();
+			List<string> ids = locked
+				.Where(package => package.Primary)
+				.Select(package => package.Id)
+				.Distinct()
+				.ToList();
+			List<string> allIds = locked
+				.Select(package => package.Id)
+				.Distinct()
+				.ToList();
+
+			if (!FolderMatches(project, project.Config.TryFolderFor(realm), ids, allIds))
 			{
 				return false;
 			}
-		}
 
-		foreach (Realm realm in Realms.All)
-		{
-			if (!FolderMatches(project, project.Config.VendorFolder(realm), lockFile.VendorFor(realm).Select(package => package.Id).ToList()))
+			List<string> vendorIds = lockFile.VendorFor(realm).Select(package => package.Id).ToList();
+
+			if (!FolderMatches(project, project.Config.VendorFolder(realm), vendorIds, vendorIds))
 			{
 				return false;
 			}
@@ -86,7 +103,7 @@ public static class InstallState
 		return true;
 	}
 
-	static bool FolderMatches(Project project, string? folderName, List<string> ids)
+	static bool FolderMatches(Project project, string? folderName, List<string> ids, List<string> allIds)
 	{
 		if (folderName is null)
 		{
@@ -94,21 +111,39 @@ public static class InstallState
 		}
 
 		string folder = project.Abs(folderName);
+		Dictionary<string, string> marker = PackageLayout.ReadMarker(folder);
 
 		if (ids.Count == 0)
 		{
-			return !PackageLayout.IsManaged(folder);
+			if (!PackageLayout.IsManaged(folder))
+			{
+				return true;
+			}
+
+			if (marker.Keys.Any(key => !key.StartsWith('#')) ||
+				marker.GetValueOrDefault(Patches.MarkerKey, "") != Patches.Fingerprint(project, allIds))
+			{
+				return false;
+			}
 		}
-
-		Dictionary<string, string> marker = PackageLayout.ReadMarker(folder);
-		string patches = marker.GetValueOrDefault(Patches.MarkerKey, "");
-		HashSet<string> installed = marker.Keys.Where(key => !key.StartsWith('#')).ToHashSet();
-
-		if (!installed.SetEquals(ids) || patches != Patches.Fingerprint(project, ids))
+		else
 		{
-			return false;
+			string patches = marker.GetValueOrDefault(Patches.MarkerKey, "");
+			HashSet<string> installed = marker.Keys.Where(key => !key.StartsWith('#')).ToHashSet();
+
+			if (!installed.SetEquals(ids) || patches != Patches.Fingerprint(project, allIds))
+			{
+				return false;
+			}
+
+			if (!marker.Where(pair => !pair.Key.StartsWith('#')).All(pair => Directory.Exists(Path.Combine(folder, pair.Value))))
+			{
+				return false;
+			}
 		}
 
-		return marker.Where(pair => !pair.Key.StartsWith('#')).All(pair => Directory.Exists(Path.Combine(folder, pair.Value)));
+		return marker
+			.Where(pair => pair.Key.StartsWith("#copy:", StringComparison.Ordinal))
+			.All(pair => Directory.Exists(Path.Combine(folder, pair.Value)));
 	}
 }

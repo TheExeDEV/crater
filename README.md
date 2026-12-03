@@ -50,22 +50,23 @@ It started as a package manager like Wally or pesde, borrows ideas from Cargo an
 8. [Local and git dependencies](#local-and-git-dependencies), [Vendored dependencies](#vendored-dependencies)
 9. [Workspaces](#workspaces), [Monorepositories](#monorepositories), [Interfaces](#interfaces)
 10. [Realms and transitive dependencies](#realms-and-transitive-dependencies)
-11. [What gets installed](#what-gets-installed)
-12. [Editor integration](#editor-integration)
-13. [crater.lock](#craterlock)
-14. [Everyday commands](#everyday-commands)
-15. [Patching packages](#patching-packages)
-16. [Tools](#tools)
-17. [Aliases in game code](#aliases-in-game-code), [Live development](#live-development), [Azul](#azul)
-18. [Package reports](#package-reports)
-19. [The registry](#the-registry)
-20. [Publishing](#publishing)
-21. [The package website](#the-package-website)
-22. [Releasing crater](#releasing-crater)
-23. [Command reference](#command-reference)
-24. [Environment variables](#environment-variables)
-25. [Limitations](#limitations)
-26. [Source layout](#source-layout)
+11. [Relative dependencies](#relative-dependencies)
+12. [What gets installed](#what-gets-installed)
+13. [Editor integration](#editor-integration)
+14. [crater.lock](#craterlock)
+15. [Everyday commands](#everyday-commands)
+16. [Patching packages](#patching-packages)
+17. [Tools](#tools)
+18. [Aliases in game code](#aliases-in-game-code), [Live development](#live-development), [Azul](#azul)
+19. [Package reports](#package-reports)
+20. [The registry](#the-registry)
+21. [Publishing](#publishing)
+22. [The package website](#the-package-website)
+23. [Releasing crater](#releasing-crater)
+24. [Command reference](#command-reference)
+25. [Environment variables](#environment-variables)
+26. [Limitations](#limitations)
+27. [Source layout](#source-layout)
 
 ---
 
@@ -210,6 +211,7 @@ Every project and every package has a `crater.json`. `crater init` writes every 
   "registry": ["crater", "team"],
   "registries": { "team": "https://github.com/MyStudio/team-registry" },
   "can_publish": true,
+  "publish_also_in": ["team"],
   "import_to": "shared",
 
   "path_to_main": "src/init.luau",
@@ -220,6 +222,8 @@ Every project and every package has a `crater.json`. `crater init` writes every 
   "import_client": ["beta/adof+0.12.44", "Promise:evaera/promise^4", "team#mystudio/combat^1"],
   "import_server": ["dep/dependency^"],
   "import_develop": ["roblox/testez^0.4"],
+  "import_relative": ["bebra/zxc^1"],
+  "relative": "src",
   "overrides": ["evaera/promise^4.1.0"],
 
   "workspace": ["packages/*"],
@@ -242,6 +246,7 @@ Every project and every package has a `crater.json`. `crater init` writes every 
 | `repository` | Source code URL, shown on the website. |
 | `registries` | Names for your own registries: with `"team": "https://github.com/MyStudio/team-registry"` you write `team#mystudio/combat^1` in dependencies and `"team"` in `registry`. `crater`, `wally`, `pesde`, `forest` and `ember` are built in. See [Several registries](#several-registries). |
 | `can_publish` | `true` lets `crater publish` send the package. `crater init` sets `true`; use `false` for games that are never published. |
+| `publish_also_in` | Extra registries `crater publish` sends to after the first one in `registry`: a name (`crater`, `wally`, `pesde`, `forest`, `ember` or one from `registries`), a URL or a folder, or a list of them. A version already present in an extra registry is skipped. See [Several registries](#several-registries). |
 | `package_scripts` | `block: true` refuses packages that run scripts in your game, except the ones in `allow`. See [Packages that run scripts](#packages-that-run-scripts). The old fields `block_package_scripts` and `allow_scripts_from` still work and are combined with it. |
 | `import_to` | Where the package may run: `client`, `server` or `shared`. A `server` package cannot go into `import_client` and the other way round. |
 | `path_to_main` | Entry module, for example `src/init.luau`. Empty or a folder without `init.luau` makes the package a [collection of modules](#packages-without-a-main-module). |
@@ -251,6 +256,7 @@ Every project and every package has a `crater.json`. `crater init` writes every 
 | `definition_priority` | Load priority of the package's `.d.luau` files in [lunaut](#editor-integration): higher loads first. Set it on a package whose types others extend. Unset leaves the `--!priority` line of the file, or `0`. |
 | `definition_show_as_module` | `true` makes lunaut show the types of the package's `.d.luau` files as a module named after the package: `core.pointer` instead of `pointer`. |
 | `import_client`, `import_server`, `import_develop` | Dependencies, see [Dependency syntax](#dependency-syntax). |
+| `import_relative`, `relative` | Dependencies a package expects next to its code, see [Relative dependencies](#relative-dependencies). |
 | `overrides` | Force one version (or a local or git copy) of a package for the whole tree. See [overrides](#one-copy-per-package-and-overrides). |
 | `vendor_packages` | Internal dependencies the package embeds instead of the consumer installing them: `{ "import_client": [...], "import_server": [...], "import_develop": [...] }`. See [Vendored dependencies](#vendored-dependencies). |
 | `package_root` | Folder to pack and publish instead of the project folder, for example `"bin/core"` with a build output. See [Publishing a build](#publishing-a-build). |
@@ -614,9 +620,49 @@ Each list is resolved on its own, into its own folder.
 
 ---
 
+## Relative dependencies
+
+Some packages are written to find their dependencies at a fixed relative path, for example `require("../dep")` from `src/init.luau`. Such a package lists them in `import_relative` and says where its code lives with `relative`:
+
+```json
+{
+  "path_to_main": "src/init.luau",
+  "relative": "src",
+  "import_relative": ["dep/dependency^1"]
+}
+```
+
+`relative` is a folder inside the package, relative to `crater.json`; an empty value or `"."` means the package root. Dependencies from `import_relative` are installed in the parent of that folder, so the code above finds `dep` at `../dep`:
+
+```
+Packages/
+  my-package/
+    src/            the package code, from "relative": "src"
+      init.luau     require("../dep")
+    dep/            the import_relative dependency
+```
+
+If `default.project.json` points at a folder, for example `{"name":"lib","tree":{"$path":"src"}}`, publish lifts that folder's contents to the package root. Write `relative` as it is in your source tree (`src/alpha/beta`); crater rewrites it to the lifted path (`alpha/beta`) before packing, so the installed copy keeps the same layout.
+
+An empty `relative` is the only mode that puts dependencies next to the package folder instead of inside it: the package sits at `Packages/my-package` and `dep` at `Packages/dep`. This is handy when the whole install folder is mapped into the game at once, but the code using `require("../dep")` must then be at the package root; `relative` cannot climb above the package.
+
+The rules are:
+
+- The path is always relative to the package's own folder, so the same layout works in the registry and in your project.
+- `relative` must stay inside the package: `..` and absolute paths are rejected.
+- `import_relative` is installed in the first realm that has a folder in `crater.settings.json` (normally the client folder), like a shared dependency. Its dependencies are installed next to it, so transitive dependencies keep working.
+- Each package gets its own copy of a relative dependency. Two packages can use different versions, or the same name under different aliases, without touching each other. Removing one package only removes the copies it owned; a copy still needed by another package stays.
+- A package that only uses `import_relative` still gets its regular `import_client` / `import_server` dependencies next to it as usual.
+- `import_relative` also works in the project you run `crater install` in. The copies are placed next to `relative` inside the project, so the project's own code finds them during development, and a reinstall stays idempotent.
+- The project's own relative copies are always written to both `.gitignore` and `.craterignore` (creating the files when needed), so they are never committed and never packed into a published archive. The install folder remembers which folders they are in and removes them when the dependency is removed.
+
+`crater add <spec> --relative` adds to `import_relative`; add `--relative=src` to also set `relative`. `crater remove <name> --relative` removes from `import_relative` only. Use these to prepare a package manifest or to use the same fixed layout in your own project.
+
+---
+
 ## What gets installed
 
-The folder is flat: every package is a normal folder, one copy each, no `_Index` and no versions in names.
+The folder is flat: every package is a normal folder, one copy each, no `_Index` and no versions in names. Relative dependencies are the exception: their copies live next to the code that expects them, inside the owning package (see [Relative dependencies](#relative-dependencies)).
 
 ```
 Packages/
@@ -1180,6 +1226,15 @@ Code written for Lua 5.2+ (`goto`, integer division, bitwise operators) or that 
 ```
 
 A dependency without a prefix is looked up in the list from top to bottom and comes from the first registry that has it, so `"funnydevz/funny-core^0.1.0"` and `"sleitnick/knit^1"` work side by side. Dependencies of a package come from the registry the package came from, `crater.lock` remembers which one that was, `crater search` and `crater info` look in all of them, and `crater publish` sends to the first one. If two registries have a package with the same name, the one higher in the list wins; to take it from another one, name the registry explicitly as shown below.
+
+To publish to more than one registry, list the extras in `publish_also_in`. They may be names from `registries` or full locations:
+
+```json
+"registry": "crater",
+"publish_also_in": ["team", "https://github.com/MyStudio/public-mirror"]
+```
+
+`crater publish` sends to `registry` first and then to each extra in order. A version that already exists in an extra registry is skipped with a note, so adding a mirror later or publishing to an extra registry that already received the version does not fail. The primary registry still refuses a version that is already published there; bump the version for a new release.
 
 A dependency can also name a registry before `#`, which skips the search:
 

@@ -96,22 +96,13 @@ public static class PublishCommands
 		manifest.ValidateForPublish();
 		RunPrepack(project);
 
-		IRegistry registry = project.OpenPublishRegistry() ?? project.RequireRegistry();
-		GitHubRepository? github = GitHubRepository.FromRegistry(Registries.Expand(project.RegistryLocation!));
-
-		if (github is null && registry is not LocalRegistry)
-		{
-			throw new CraterException(
-				$"{Fmt.File(registry.Location)} is not a GitHub registry, so crater cannot send packages to it. " +
-				$"Use a registry like {Fmt.Cmd("\"registry\": \"https://github.com/Owner/crater-registry\"")} in {Fmt.File(Manifest.FileName)}.");
-		}
+		IRegistry primary = project.OpenPublishRegistry() ?? project.RequireRegistry();
 
 		byte[] archive = Packer.Pack(project, out List<string> files);
 
 		DescribeEntry(project);
 		DescribeVendored(project);
 		ScanBeforePublish(archive, $"{manifest.Name}@{manifest.Version}");
-		await ApiCheck.RunAsync(registry, manifest, archive, args.Has("allow-breaking"));
 
 		RegistryRelease release = new()
 		{
@@ -138,22 +129,85 @@ public static class PublishCommands
 			Out.Warn($"This package runs scripts in the games that install it: {PackageScripts.Describe(release.Scripts)}. People who add it will be told so.");
 		}
 
-		string id = Fmt.Pkg($"{manifest.Name}@{release.Version}");
 		Prompter prompt = Common.PrompterFor(project, args);
+		bool dryRun = args.Has("dry-run");
+		bool allowBreaking = args.Has("allow-breaking");
+		List<(IRegistry Registry, bool Primary)> targets = PublishTargets(project, primary);
+
+		foreach ((IRegistry registry, bool isPrimary) in targets)
+		{
+			await PublishToAsync(registry, manifest, release, archive, files.Count, prompt, dryRun, allowBreaking, skipExisting: !isPrimary);
+		}
+	}
+
+	static List<(IRegistry Registry, bool Primary)> PublishTargets(Project project, IRegistry primary)
+	{
+		List<(IRegistry Registry, bool Primary)> targets = [(primary, true)];
+		HashSet<string> seen = [TargetKey(primary.Location)];
+
+		foreach (string location in project.Manifest.PublishAlsoInLocations)
+		{
+			IRegistry registry = Registries.Open(location, project.Directory);
+
+			if (seen.Add(TargetKey(registry.Location)))
+			{
+				targets.Add((registry, false));
+			}
+		}
+
+		return targets;
+	}
+
+	static string TargetKey(string location) => Registries.Expand(location).TrimEnd('/', '\\');
+
+	static async Task PublishToAsync(
+		IRegistry registry,
+		Manifest manifest,
+		RegistryRelease release,
+		byte[] archive,
+		int fileCount,
+		Prompter prompt,
+		bool dryRun,
+		bool allowBreaking,
+		bool skipExisting)
+	{
+		GitHubRepository? github = GitHubRepository.FromRegistry(Registries.Expand(registry.Location));
+
+		if (github is null && registry is not LocalRegistry)
+		{
+			throw new CraterException(
+				$"{Fmt.File(registry.Location)} is not a GitHub registry, so crater cannot send packages to it. " +
+				$"Use a registry like {Fmt.Cmd("\"registry\": \"https://github.com/Owner/crater-registry\"")} in {Fmt.File(Manifest.FileName)}.");
+		}
+
+		string id = Fmt.Pkg($"{manifest.Name}@{release.Version}");
+
+		if (skipExisting)
+		{
+			RegistryIndex? index = await registry.GetIndexAsync(manifest.Name);
+
+			if (index?.Versions.Any(item => item.Version == release.Version) == true)
+			{
+				Out.Info($"{id} is already published to {Fmt.File(registry.Location)}, skipped");
+				return;
+			}
+		}
+
+		await ApiCheck.RunAsync(registry, manifest, archive, allowBreaking);
 
 		if (github is not null)
 		{
-			await new GitHubPublisher(github, prompt, args.Has("dry-run")).PublishAsync(release, archive, files.Count);
+			await new GitHubPublisher(github, prompt, dryRun).PublishAsync(release, archive, fileCount);
 			return;
 		}
 
-		if (args.Has("dry-run"))
+		if (dryRun)
 		{
-			Out.Ok($"Dry run: {id} is ready, nothing was written.");
+			Out.Ok($"Dry run: {id} is ready for {Fmt.File(registry.Location)}, nothing was written.");
 			return;
 		}
 
-		if (!prompt.Confirm($"Publish {id} ({Fmt.Plural(files.Count, "file", "files")}) to {Fmt.File(registry.Location)}"))
+		if (!prompt.Confirm($"Publish {id} ({Fmt.Plural(fileCount, "file", "files")}) to {Fmt.File(registry.Location)}"))
 		{
 			throw new CraterException("Cancelled.");
 		}

@@ -14,6 +14,7 @@ public sealed class ResolutionContext
 	readonly SourceSet sources;
 	readonly Dictionary<string, DependencySpec> overrides;
 	readonly Resolver resolver = new();
+	readonly Realm relativeRealm;
 
 	public ResolutionContext(Project project, LockFile lockFile, ISet<string>? update)
 	{
@@ -24,6 +25,7 @@ public sealed class ResolutionContext
 		defaultRegistry = project.OpenRegistry();
 		sources = new SourceSet(project, lockFile, update);
 		overrides = project.Manifest.ParseOverrides().ToDictionary(spec => spec.FullName);
+		relativeRealm = Realms.All.FirstOrDefault(realm => !string.IsNullOrWhiteSpace(project.Config.TryFolderFor(realm)), Realm.Client);
 	}
 
 	public IRegistry? DefaultRegistry => defaultRegistry;
@@ -47,9 +49,22 @@ public sealed class ResolutionContext
 			.Select(raw => DependencySpec.Parse(raw, $"{realm.ManifestField()} in {Manifest.FileName}"))
 			.ToList();
 
-		if (roots.Count == 0)
+		List<DependencySpec> relativeRoots = realm == relativeRealm
+			? project.Manifest.ImportRelative
+				.Select(raw => DependencySpec.Parse(raw, $"import_relative in {Manifest.FileName}"))
+				.ToList()
+			: [];
+
+		if (roots.Count == 0 && relativeRoots.Count == 0)
 		{
 			return ResolvedGraph.Empty(realm);
+		}
+
+		if (relativeRoots.Count > 0 && string.IsNullOrWhiteSpace(project.Config.TryFolderFor(realm)))
+		{
+			throw new CraterException(
+				$"{Fmt.Val("import_relative")} needs a folder for the installed copy. " +
+				$"Set {Fmt.Val(ProjectConfig.FolderField(realm))} in {Fmt.File(ProjectConfig.FileName)} first.");
 		}
 
 		project.Config.FolderFor(realm);
@@ -58,6 +73,8 @@ public sealed class ResolutionContext
 		{
 			Realm = realm,
 			Roots = roots,
+			RelativeRoots = relativeRoots,
+			RootRelative = project.Manifest.Relative,
 			DefaultRegistry = defaultRegistry,
 			Preferred = PreferredVersions(realm),
 			Overrides = overrides,

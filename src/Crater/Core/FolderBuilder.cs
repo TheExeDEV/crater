@@ -10,8 +10,9 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 
 	public bool IsUpToDate(ResolvedGraph graph, LockFile oldLock)
 	{
+		HashSet<ResolvedPackage> primary = graph.PrimaryPackages();
 		List<LockedPackage> current = graph.All
-			.Select(package => LockedPackage.From(graph.Realm, graph, package, project.Directory))
+			.Select(package => LockedPackage.From(graph.Realm, graph, package, project.Directory, primary.Contains(package)))
 			.ToList();
 
 		List<LockedPackage> previous = oldLock.ForGraph(graph).ToList();
@@ -57,8 +58,8 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 			.Where(pair => !pair.Key.StartsWith('#'))
 			.ToDictionary(pair => pair.Key, pair => pair.Value);
 
-		bool sameVersions = installed.Count == graph.All.Count &&
-			graph.All.All(package => installed.GetValueOrDefault(package.Id) == layout.Folders[package]);
+		bool sameVersions = installed.Count == primary.Count &&
+			primary.All(package => installed.GetValueOrDefault(package.Id) == layout.Folders[package]);
 
 		if (!sameVersions)
 		{
@@ -67,8 +68,9 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 
 		bool packagesPresent = layout.Folders.Values.All(name => Directory.Exists(Path.Combine(folder, name)));
 		bool aliasesPresent = layout.Aliases.Keys.All(name => File.Exists(Path.Combine(folder, name + ".luau")));
+		bool copiesPresent = layout.RelativeCopies.All(copy => Directory.Exists(Path.Combine(folder, copy.Folder)));
 
-		return packagesPresent && aliasesPresent;
+		return packagesPresent && aliasesPresent && copiesPresent;
 	}
 
 	public const string StyleKey = "#style";
@@ -84,6 +86,12 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 
 		string folder = project.Abs(folderName);
 		PackageLayout layout = PackageLayout.Plan(graph, folderName);
+
+		if (layout.HasRelative)
+		{
+			return [.. graph.All];
+		}
+
 		Dictionary<string, string> previous = PackageLayout.ReadMarker(folder);
 		bool hadIsolated = previous.Values.Any(value => value.StartsWith(PackageLayout.IsolatedFolder + "/", StringComparison.Ordinal));
 		bool reusable = File.Exists(Path.Combine(folder, PackageLayout.MarkerFile)) &&
@@ -115,6 +123,12 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 		PackageLayout layout = PackageLayout.Plan(graph, folderName);
 
 		EnsureManaged(FolderField(graph), folderName, folder);
+
+		if (layout.HasRelative)
+		{
+			BuildWithRelative(graph, prepared, folderName, folder, layout);
+			return;
+		}
 
 		HashSet<ResolvedPackage> changed = PackagesToExtract(graph);
 		bool full = changed.Count == graph.All.Count;
@@ -171,6 +185,129 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 		Report(graph.All.Where(changed.Contains), extracted, layout, folder);
 	}
 
+	void BuildWithRelative(ResolvedGraph graph, IReadOnlyDictionary<ResolvedPackage, string> prepared, string folderName, string folder, PackageLayout layout)
+	{
+		string action = Directory.Exists(folder) ? "Rebuild" : "Create";
+		string list = string.Join(", ", graph.All.Select(package => Fmt.Pkg(package.Id)));
+		string summary = $"{Fmt.Plural(graph.All.Count, "package", "packages")}: {list}";
+
+		if (!prompt.Confirm($"{action} folder {Fmt.File(folderName)} ({summary})"))
+		{
+			throw new CraterException("Installation cancelled.");
+		}
+
+		RemoveRootCopies(folder);
+
+		if (Directory.Exists(folder))
+		{
+			Directory.Delete(folder, recursive: true);
+		}
+
+		Directory.CreateDirectory(folder);
+
+		string stageRoot = Path.Combine(folder, ".crater-stage");
+		Directory.CreateDirectory(stageRoot);
+
+		Dictionary<ResolvedPackage, Extracted> extracted = [];
+		Dictionary<ResolvedPackage, string> staged = [];
+		string style = project.Config.LinkStyle;
+
+		try
+		{
+			int index = 0;
+
+			foreach (ResolvedPackage package in graph.All)
+			{
+				string stage = Path.Combine(stageRoot, index.ToString());
+				index++;
+
+				Directory.CreateDirectory(stage);
+				CopyDirectory(prepared[package], stage);
+
+				string stageName = layout.Folders.TryGetValue(package, out string? primaryFolder)
+					? Path.GetFileName(primaryFolder)
+					: CopyName(layout, package);
+
+				PackageFiles.NameRojoProject(stage, stageName);
+				Patches.Apply(project, package, stage);
+
+				PackageEntry entry = PackageEntry.Analyze(stage, package.Manifest.PathToMain, package.Name);
+				List<TypeExport> types = entry.MainFile is null ? [] : TypeExports.Parse(File.ReadAllText(entry.MainFile));
+
+				if (Links.NeedsInit(entry) && !PackageEntry.HasRojoProject(stage))
+				{
+					WriteInit(package, stage, Links.PackageInit(package, style, entry, types));
+				}
+
+				extracted[package] = new Extracted(entry, types);
+				staged[package] = stage;
+			}
+
+			foreach ((ResolvedPackage package, string primaryFolder) in layout.Folders)
+			{
+				CopyDirectory(staged[package], Path.Combine(folder, primaryFolder));
+			}
+
+			WriteAliases(layout, extracted, folder);
+
+			foreach (PackageCopy copy in layout.RelativeCopies)
+			{
+				string destination = Path.Combine(folder, copy.Folder);
+
+				if (Directory.Exists(destination) || File.Exists(destination) || File.Exists(destination + ".luau"))
+				{
+					if (!IsManagedCopy(destination))
+					{
+						throw new CraterException(
+							$"{Fmt.Pkg(copy.Package.Id)} needs to be at {Fmt.File(copy.Folder)}, but that path is already used. " +
+							$"Rename the dependency with an alias.");
+					}
+
+					Directory.Delete(destination, recursive: true);
+				}
+
+				CopyDirectory(staged[copy.Package], destination);
+
+				if (copy.ProjectFolder is not null)
+				{
+					File.WriteAllText(Path.Combine(destination, PackageLayout.RelativeCopyMarkerFile), copy.Package.Id);
+				}
+			}
+		}
+		finally
+		{
+			if (Directory.Exists(stageRoot))
+			{
+				Directory.Delete(stageRoot, recursive: true);
+			}
+		}
+
+		layout.WriteMarker(folder, Patches.Fingerprint(project, graph.All), style);
+		Report(layout.Folders.Keys, extracted, layout, folder);
+	}
+
+	static string CopyName(PackageLayout layout, ResolvedPackage package)
+	{
+		List<PackageCopy> copies = layout.RelativeCopies.Where(copy => copy.Package == package).ToList();
+
+		return copies.Count == 1 ? Path.GetFileName(copies[0].Folder) : package.ShortName;
+	}
+
+	static void CopyDirectory(string source, string destination)
+	{
+		Directory.CreateDirectory(destination);
+
+		foreach (string file in Directory.EnumerateFiles(source))
+		{
+			File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
+		}
+
+		foreach (string directory in Directory.EnumerateDirectories(source))
+		{
+			CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+		}
+	}
+
 
 	sealed record Extracted(PackageEntry Entry, List<TypeExport> Types);
 
@@ -212,6 +349,7 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 			return;
 		}
 
+		RemoveRootCopies(folder);
 		Directory.Delete(folder, recursive: true);
 
 		string? parent = Path.GetDirectoryName(folder);
@@ -220,6 +358,44 @@ public sealed class FolderBuilder(Project project, Prompter prompt)
 		{
 			Directory.Delete(parent);
 		}
+	}
+
+	void RemoveRootCopies(string folder)
+	{
+		foreach ((string key, string value) in PackageLayout.ReadMarker(folder))
+		{
+			if (!key.StartsWith("#copy:", StringComparison.Ordinal) || !IsOutside(value))
+			{
+				continue;
+			}
+
+			string destination = Path.GetFullPath(Path.Combine(folder, value));
+			string root = Path.GetFullPath(project.Directory).TrimEnd(Path.DirectorySeparatorChar);
+
+			if (!destination.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+			{
+				continue;
+			}
+
+			if (Directory.Exists(destination))
+			{
+				Directory.Delete(destination, recursive: true);
+			}
+			else if (File.Exists(destination))
+			{
+				File.Delete(destination);
+			}
+		}
+	}
+
+	static bool IsOutside(string folder)
+	{
+		return folder == ".." || folder.StartsWith("../", StringComparison.Ordinal) || folder.StartsWith("..\\", StringComparison.Ordinal);
+	}
+
+	static bool IsManagedCopy(string destination)
+	{
+		return Directory.Exists(destination) && File.Exists(Path.Combine(destination, PackageLayout.RelativeCopyMarkerFile));
 	}
 
 	static void EnsureManaged(string field, string folderName, string folder)

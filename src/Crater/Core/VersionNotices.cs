@@ -41,7 +41,9 @@ public static class VersionNotices
 
 		foreach (ResolvedGraph graph in graphs)
 		{
-			Dictionary<string, LockedPackage> locked = previous.For(graph.Realm).ToDictionary(package => package.Name);
+			Dictionary<string, LockedPackage> locked = previous.For(graph.Realm)
+				.Where(package => package.Primary)
+				.ToDictionary(package => package.Name);
 
 			foreach (ResolvedPackage package in graph.Roots.Select(root => root.Package).Where(package => !package.IsSource))
 			{

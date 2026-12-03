@@ -9,11 +9,17 @@ public sealed class ResolveRequest
 {
 	public required Realm Realm { get; init; }
 	public required IReadOnlyList<DependencySpec> Roots { get; init; }
+	/// <summary>Dependencies of the project itself from <c>import_relative</c>.</summary>
+	public IReadOnlyList<DependencySpec> RelativeRoots { get; init; } = [];
+	/// <summary>The project's own <c>relative</c> folder, where its relative copies are placed.</summary>
+	public string RootRelative { get; init; } = "";
 	public IRegistry? DefaultRegistry { get; init; }
 	public IReadOnlyDictionary<string, string> Preferred { get; init; } = new Dictionary<string, string>();
 	public IReadOnlyDictionary<string, DependencySpec> Overrides { get; init; } = new Dictionary<string, DependencySpec>();
 	public Func<string, IRegistry?> Pinned { get; init; } = _ => null;
 	public Func<string, IRegistry> Named { get; init; } = name => throw new CraterException($"Unknown registry {Fmt.Val(name)}");
+	public int Depth { get; init; }
+	public IReadOnlySet<string> RelativeChain { get; init; } = new HashSet<string>();
 }
 
 public sealed class Resolver
@@ -28,9 +34,11 @@ public sealed class Resolver
 	{
 		Session session = new(request);
 
-		CheckLinkNames(request.Roots, RootOwner, null);
+		List<DependencySpec> roots = request.Roots.Concat(request.RelativeRoots).ToList();
 
-		foreach (DependencySpec spec in request.Roots)
+		CheckLinkNames(roots, RootOwner, null);
+
+		foreach (DependencySpec spec in roots)
 		{
 			session.AddConstraint(spec, RootOwner, request.DefaultRegistry);
 		}
@@ -50,7 +58,7 @@ public sealed class Resolver
 			await session.ResolveAsync(name);
 		}
 
-		return session.BuildGraph();
+		return await session.BuildGraphAsync();
 	}
 
 	sealed class Session(ResolveRequest request)
@@ -61,6 +69,7 @@ public sealed class Resolver
 		readonly Dictionary<string, IRegistry?> edgeRegistries = [];
 		readonly Dictionary<string, RegistryRelease> selected = [];
 		readonly Dictionary<string, IRegistry> selectedRegistries = [];
+		readonly Dictionary<string, IRegistry?> dependencyRegistries = [];
 		readonly List<(string Name, Constraint Constraint)> overridden = [];
 		readonly HashSet<string> appliedOverrides = [];
 
@@ -159,13 +168,17 @@ public sealed class Resolver
 			}
 
 			IRegistry? dependencyRegistry = DependencyRegistry(pick.Manifest, registry);
-			List<DependencySpec> dependencies = DependenciesOf(pick.Manifest, request.Realm, $"dependency of {name}@{pick.Version}");
+			dependencyRegistries[name] = dependencyRegistry;
 
-			CheckLinkNames(dependencies, $"{name}@{pick.Version}", name);
+			List<DependencyOf> dependencies = DependenciesOf(pick.Manifest, request.Realm, $"dependency of {name}@{pick.Version}");
 
-			foreach (DependencySpec dependency in dependencies)
+			CheckLinkNames(dependencies.Select(dependency => dependency.Spec), $"{name}@{pick.Version}", name);
+
+			foreach (DependencyOf dependency in dependencies
+				.Where(dependency => !dependency.Relative)
+				.DistinctBy(dependency => dependency.Spec.LinkName, StringComparer.OrdinalIgnoreCase))
 			{
-				AddConstraint(dependency, name, dependencyRegistry);
+				AddConstraint(dependency.Spec, name, dependencyRegistry);
 			}
 		}
 
@@ -330,7 +343,7 @@ public sealed class Resolver
 			try
 			{
 				return DependenciesOf(release.Manifest, request.Realm, $"dependency of {parent}@{release.Version}")
-					.Any(spec => spec.FullName == name && spec.Req.Matches(target.SemVer));
+					.Any(dependency => dependency.Spec.FullName == name && dependency.Spec.Req.Matches(target.SemVer));
 			}
 			catch (CraterException)
 			{
@@ -338,7 +351,7 @@ public sealed class Resolver
 			}
 		}
 
-		public ResolvedGraph BuildGraph()
+		public async Task<ResolvedGraph> BuildGraphAsync()
 		{
 			Dictionary<string, ResolvedPackage> nodes = [];
 
@@ -358,12 +371,13 @@ public sealed class Resolver
 
 				nodes[name] = node;
 
-				IEnumerable<DependencySpec> dependencies = DependenciesOf(node.Manifest, request.Realm)
-					.DistinctBy(spec => spec.LinkName, StringComparer.OrdinalIgnoreCase);
+				IEnumerable<DependencyOf> dependencies = DependenciesOf(node.Manifest, request.Realm)
+					.Where(dependency => !dependency.Relative)
+					.DistinctBy(dependency => dependency.Spec.LinkName, StringComparer.OrdinalIgnoreCase);
 
-				foreach (DependencySpec dependency in dependencies)
+				foreach (DependencyOf dependency in dependencies)
 				{
-					node.Dependencies.Add(new ResolvedDependency(dependency.LinkName, Node(dependency.FullName)));
+					node.Dependencies.Add(new ResolvedDependency(dependency.Spec.LinkName, Node(dependency.Spec.FullName)));
 				}
 
 				return node;
@@ -374,20 +388,83 @@ public sealed class Resolver
 				.Select(spec => new ResolvedDependency(spec.LinkName, Node(spec.FullName)))
 				.ToList();
 
+			List<ResolvedDependency> relativeRoots = request.RelativeRoots
+				.DistinctBy(spec => spec.LinkName, StringComparer.OrdinalIgnoreCase)
+				.Select(spec => new ResolvedDependency(spec.LinkName, Node(spec.FullName), Relative: true))
+				.ToList();
+
 			Validate(nodes);
+
+			List<ResolvedPackage> all = [.. nodes.Values];
+
+			foreach (ResolvedPackage node in nodes.Values)
+			{
+				await AttachRelativeAsync(node, all);
+			}
 
 			return new ResolvedGraph
 			{
 				Realm = request.Realm,
-				Roots = roots,
-				All = nodes.Values.OrderBy(node => node.Name, StringComparer.Ordinal).ToList(),
+				Roots = roots.Concat(relativeRoots).ToList(),
+				All = all
+					.OrderBy(node => node.Name, StringComparer.Ordinal)
+					.ThenBy(node => node.Version)
+					.ToList(),
 				Notes = OverrideNotes(nodes),
+				RelativePath = request.RootRelative,
 			};
+		}
+
+		async Task AttachRelativeAsync(ResolvedPackage node, List<ResolvedPackage> all)
+		{
+			if (request.RelativeChain.Contains(node.Id))
+			{
+				Out.Warn($"{Fmt.Pkg(node.Id)} has a relative dependency cycle, stopped nesting its dependencies");
+				return;
+			}
+
+			List<DependencyOf> relative = DependenciesOf(node.Manifest, request.Realm)
+				.Where(dependency => dependency.Relative)
+				.DistinctBy(dependency => dependency.Spec.LinkName, StringComparer.OrdinalIgnoreCase)
+				.ToList();
+
+			if (relative.Count == 0)
+			{
+				return;
+			}
+
+			if (request.Depth >= 32)
+			{
+				throw new CraterException(
+					$"Relative dependencies of {Fmt.Pkg(node.Id)} are nested more than 32 levels deep.");
+			}
+
+			ResolveRequest nestedRequest = new()
+			{
+				Realm = request.Realm,
+				Roots = relative.Select(dependency => dependency.Spec).ToList(),
+				DefaultRegistry = dependencyRegistries.GetValueOrDefault(node.Name) ?? request.DefaultRegistry,
+				Preferred = request.Preferred,
+				Overrides = request.Overrides,
+				Pinned = request.Pinned,
+				Named = request.Named,
+				Depth = request.Depth + 1,
+				RelativeChain = new HashSet<string>(request.RelativeChain) { node.Id },
+			};
+
+			ResolvedGraph nested = await new Resolver().ResolveAsync(nestedRequest);
+
+			foreach (ResolvedDependency root in nested.Roots)
+			{
+				node.Dependencies.Add(new ResolvedDependency(root.LinkName, root.Package, Relative: true));
+			}
+
+			all.AddRange(nested.All);
 		}
 
 		void Validate(Dictionary<string, ResolvedPackage> nodes)
 		{
-			foreach (DependencySpec spec in request.Roots)
+			foreach (DependencySpec spec in request.Roots.Concat(request.RelativeRoots))
 			{
 				SemVer chosen = nodes[spec.FullName].Version;
 
@@ -401,8 +478,9 @@ public sealed class Resolver
 
 			foreach (ResolvedPackage node in nodes.Values)
 			{
-				foreach (DependencySpec spec in DependenciesOf(node.Manifest, request.Realm))
+				foreach (DependencyOf dependency in DependenciesOf(node.Manifest, request.Realm).Where(dependency => !dependency.Relative))
 				{
+					DependencySpec spec = dependency.Spec;
 					SemVer chosen = nodes[spec.FullName].Version;
 
 					if (!request.Overrides.ContainsKey(spec.FullName) && !spec.Req.Matches(chosen))
@@ -435,9 +513,13 @@ public sealed class Resolver
 		}
 	}
 
-	static List<DependencySpec> DependenciesOf(Manifest manifest, Realm realm, string? where = null)
+	sealed record DependencyOf(DependencySpec Spec, bool Relative);
+
+	static List<DependencyOf> DependenciesOf(Manifest manifest, Realm realm, string? where = null)
 	{
-		return manifest.TransitiveDepsFor(realm).Distinct().Select(raw => DependencySpec.Parse(raw, where)).ToList();
+		return manifest.PlacementDepsFor(realm)
+			.Select(item => new DependencyOf(DependencySpec.Parse(item.Raw, where), item.Relative))
+			.ToList();
 	}
 
 	static void CheckRealm(Realm realm, string name, RegistryRelease release)

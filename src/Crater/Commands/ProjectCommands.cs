@@ -106,6 +106,8 @@ public static partial class ProjectCommands
 			["import_client"] = new JsonArray(),
 			["import_server"] = new JsonArray(),
 			["import_develop"] = new JsonArray(),
+			["import_relative"] = new JsonArray(),
+			["relative"] = "",
 			["overrides"] = new JsonArray(),
 			["workspace"] = new JsonArray(),
 			["scripts"] = new JsonObject(),

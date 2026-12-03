@@ -59,6 +59,7 @@ public static class Packer
 		List<Pattern> patterns = DefaultExclude
 			.Concat(project.Config.ConfiguredFolders().Select(pair => pair.Folder + "/"))
 			.Concat(project.Config.VendorFolders().Select(pair => pair.Folder + "/"))
+			.Concat(PackageLayout.ProjectRelativeFolders(project.Manifest).Select(folder => folder + "/"))
 			.Concat(project.Manifest.ExcludedFiles)
 			.Select(Pattern.Create)
 			.ToList();

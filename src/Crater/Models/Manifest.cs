@@ -29,6 +29,15 @@ public sealed partial class Manifest : IJsonOnDeserialized
 
 	[JsonIgnore] public string RegistryLocation => RegistryLocations.FirstOrDefault() ?? "";
 
+	[JsonPropertyName("publish_also_in")]
+	[JsonConverter(typeof(StringOrListConverter))]
+	public List<string> PublishAlsoIn { get; set; } = [];
+
+	[JsonIgnore]
+	public List<string> PublishAlsoInLocations => PublishAlsoIn
+		.Select(entry => Crater.Registry.NamedRegistries.IsKnownName(entry, this) ? Crater.Registry.NamedRegistries.Location(entry, this) : entry)
+		.ToList();
+
 	[JsonPropertyName("can_publish")] public bool CanPublish { get; set; }
 	[JsonPropertyName("registries")] public Dictionary<string, string>? Registries { get; set; }
 	[JsonPropertyName("import_to")] public string ImportTo { get; set; } = "shared";
@@ -96,6 +105,8 @@ public sealed partial class Manifest : IJsonOnDeserialized
 	[JsonPropertyName("import_client")] public List<string> ImportClient { get; set; } = [];
 	[JsonPropertyName("import_server")] public List<string> ImportServer { get; set; } = [];
 	[JsonPropertyName("import_develop")] public List<string> ImportDevelop { get; set; } = [];
+	[JsonPropertyName("import_relative")] public List<string> ImportRelative { get; set; } = [];
+	[JsonPropertyName("relative")] public string Relative { get; set; } = "";
 
 	[JsonPropertyName("vendor_packages")] public VendorPackages? VendorPackages { get; set; }
 	[JsonPropertyName("package_root")] public string? PackageRoot { get; set; }
@@ -171,6 +182,19 @@ public sealed partial class Manifest : IJsonOnDeserialized
 		_ => ImportClient.Concat(ImportServer),
 	};
 
+	public IEnumerable<(string Raw, bool Relative)> PlacementDepsFor(Realm realm)
+	{
+		foreach (string raw in TransitiveDepsFor(realm))
+		{
+			yield return (raw, false);
+		}
+
+		foreach (string raw in ImportRelative)
+		{
+			yield return (raw, true);
+		}
+	}
+
 	public IEnumerable<DependencySpec> AllDependencies()
 	{
 		foreach (Realm realm in Realms.All)
@@ -179,6 +203,11 @@ public sealed partial class Manifest : IJsonOnDeserialized
 			{
 				yield return DependencySpec.Parse(raw, $"{realm.ManifestField()} in {FileName}");
 			}
+		}
+
+		foreach (string raw in ImportRelative)
+		{
+			yield return DependencySpec.Parse(raw, $"import_relative in {FileName}");
 		}
 	}
 
@@ -274,8 +303,30 @@ public sealed partial class Manifest : IJsonOnDeserialized
 			throw new CraterException($"import_to = {Fmt.Val(ImportTo)}: expected client, server or shared.");
 		}
 
+		Relative = NormalizeRelative(Relative);
+
 		foreach (DependencySpec _ in AllDependencies())
 		{
+		}
+
+		List<DependencySpec> relative = ImportRelative
+			.Select(raw => DependencySpec.Parse(raw, $"import_relative in {FileName}"))
+			.ToList();
+
+		foreach (Realm realm in Realms.All)
+		{
+			HashSet<string> regular = DepsFor(realm)
+				.Select(raw => DependencySpec.Parse(raw, $"{realm.ManifestField()} in {FileName}").LinkName)
+				.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+			DependencySpec? duplicate = relative.FirstOrDefault(spec => regular.Contains(spec.LinkName));
+
+			if (duplicate is not null)
+			{
+				throw new CraterException(
+					$"{Fmt.Pkg(duplicate.FullName)} is listed in both {Fmt.Val(realm.ManifestField())} and {Fmt.Val("import_relative")}. " +
+					$"Keep it in one list.");
+			}
 		}
 
 		ParseOverrides();
@@ -298,6 +349,40 @@ public sealed partial class Manifest : IJsonOnDeserialized
 		{
 			throw new CraterException($"An interface cannot implement other interfaces. Remove {Fmt.Val("realized_interfaces")} or set {Fmt.Val("interface")} to false.");
 		}
+	}
+
+	static string NormalizeRelative(string path)
+	{
+		string result = path.Trim().Replace('\\', '/');
+
+		if (Path.IsPathRooted(result) || result.StartsWith('/'))
+		{
+			throw new CraterException($"relative = {Fmt.Val(path)}: expected a path inside the package, not an absolute path.");
+		}
+
+		while (result.StartsWith("./"))
+		{
+			result = result[2..];
+		}
+
+		result = result.Trim('/');
+
+		if (result == ".")
+		{
+			return "";
+		}
+
+		string[] segments = result.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+		foreach (string segment in segments)
+		{
+			if (segment == "..")
+			{
+				throw new CraterException($"relative = {Fmt.Val(path)}: must stay inside the package.");
+			}
+		}
+
+		return string.Join('/', segments);
 	}
 
 	public void ValidateForPublish()
