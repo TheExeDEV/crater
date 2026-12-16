@@ -60,18 +60,18 @@
 				},
 				{
 					"name": "add",
-					"flags": ["--client", "--server", "--dev", "-l, --packages-list"],
+					"flags": ["--client", "--server", "--dev", "--relative", "-l, --packages-list"],
 					"help": [
-						["add <spec...> [--client|--server|--dev]", "add dependencies and install"],
+						["add <spec...> [--client|--server|--dev|--relative[=folder]]", "add dependencies and install"],
 						["add --packages-list [search]", "search all registries and pick a package and version"]
 					]
 				},
 				{
 					"name": "remove",
 					"aliases": ["rm"],
-					"flags": ["--client", "--server", "--dev"],
+					"flags": ["--client", "--server", "--dev", "--relative"],
 					"complete": ["@dependencies"],
-					"help": [["remove <name...> [--client|--server|--dev]", "remove dependencies by scope/name or alias"]]
+					"help": [["remove <name...> [--client|--server|--dev|--relative]", "remove dependencies by scope/name or alias"]]
 				},
 				{
 					"name": "update",

@@ -100,8 +100,17 @@ public static class UpdatePlanner
 		LockFile lockFile,
 		ResolvedGraph? wanted)
 	{
-		Dictionary<string, LockedPackage> locked = lockFile.For(realm).ToDictionary(package => package.Name);
-		Dictionary<string, ResolvedPackage> nodes = wanted?.All.ToDictionary(node => node.Name) ?? [];
+		Dictionary<string, LockedPackage> locked = lockFile.For(realm)
+			.GroupBy(package => package.Name)
+			.ToDictionary(
+				group => group.Key,
+				group => group
+					.OrderByDescending(package => package.Primary)
+					.ThenByDescending(package => SemVer.TryParse(package.Version, out SemVer version) ? version : new SemVer(0, 0, 0))
+					.First());
+		Dictionary<string, ResolvedPackage> nodes = wanted?.All
+			.GroupBy(node => node.Name)
+			.ToDictionary(group => group.Key, group => group.OrderByDescending(node => node.Version).First()) ?? [];
 		Dictionary<string, SortedSet<string>> parents = CollectParents(locked.Values, nodes.Values);
 
 		IEnumerable<string> names = locked.Keys

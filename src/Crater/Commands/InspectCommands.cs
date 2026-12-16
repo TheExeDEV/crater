@@ -138,7 +138,9 @@ public static class InspectCommands
 
 		foreach (Realm realm in Realms.All)
 		{
-			Dictionary<string, LockedPackage> packages = lockFile.For(realm).ToDictionary(package => package.Id);
+			Dictionary<string, LockedPackage> packages = lockFile.For(realm)
+				.GroupBy(package => package.Id)
+				.ToDictionary(group => group.Key, group => group.First());
 
 			if (packages.Count == 0)
 			{
@@ -197,7 +199,14 @@ public static class InspectCommands
 
 		foreach (Realm realm in Realms.All)
 		{
-			Dictionary<string, LockedPackage> byName = lockFile.For(realm).ToDictionary(package => package.Name);
+			Dictionary<string, LockedPackage> byName = lockFile.For(realm)
+				.GroupBy(package => package.Name)
+				.ToDictionary(
+					group => group.Key,
+					group => group
+						.OrderByDescending(package => package.Primary)
+						.ThenByDescending(package => SemVer.TryParse(package.Version, out SemVer version) ? version : new SemVer(0, 0, 0))
+						.First());
 
 			if (!byName.ContainsKey(target))
 			{
@@ -352,6 +361,12 @@ public static class InspectCommands
 			{
 				Out.Dim("  " + line.TrimEnd());
 			}
+		}
+
+		if (manifest.ImportRelative.Count > 0)
+		{
+			PrintField("import_relative", string.Join(", ", manifest.ImportRelative.Select(dependency => Fmt.Pkg(dependency))));
+			PrintField("relative", manifest.Relative.Length == 0 ? "." : manifest.Relative);
 		}
 	}
 

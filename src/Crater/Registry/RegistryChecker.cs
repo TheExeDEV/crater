@@ -265,7 +265,10 @@ public sealed partial class RegistryChecker(string root)
 			}
 		}
 
-		return left.ImportTo == right.ImportTo && left.PathToMain == right.PathToMain;
+		return left.ImportTo == right.ImportTo &&
+			left.PathToMain == right.PathToMain &&
+			left.Relative == right.Relative &&
+			left.ImportRelative.SequenceEqual(right.ImportRelative);
 	}
 
 	public void CheckChanges(string baseRef, string? author)

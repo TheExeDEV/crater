@@ -18,6 +18,8 @@ public sealed partial class PackageMeta
 	[JsonPropertyName("source")] public string Source { get; set; } = "external";
 	[JsonPropertyName("import_client")] public List<string> ImportClient { get; set; } = [];
 	[JsonPropertyName("import_server")] public List<string> ImportServer { get; set; } = [];
+	[JsonPropertyName("import_relative")] public List<string> ImportRelative { get; set; } = [];
+	[JsonPropertyName("relative")] public string Relative { get; set; } = "";
 	[JsonPropertyName("definition_files")] public List<string> DefinitionFiles { get; set; } = [];
 	[JsonPropertyName("definition_options")] public Dictionary<string, DefinitionFile>? DefinitionOptions { get; set; }
 
@@ -51,6 +53,8 @@ public sealed partial class PackageMeta
 			Source = File.Exists(Path.Combine(directory, "crater.json")) ? "crater" : "external",
 			ImportClient = manifest.ImportClient,
 			ImportServer = manifest.ImportServer.Except(manifest.ImportClient).ToList(),
+			ImportRelative = manifest.ImportRelative,
+			Relative = manifest.Relative,
 			DefinitionFiles = definitionFiles,
 			DefinitionOptions = definitionOptions is { Count: > 0 } ? definitionOptions : null,
 		};

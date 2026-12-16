@@ -29,7 +29,7 @@ public static class InstalledPackages
 			string folder = project.Abs(folderName);
 			Dictionary<string, string> folders = PackageLayout.ReadMarker(folder);
 
-			foreach (LockedPackage locked in lockFile.For(realm))
+			foreach (LockedPackage locked in lockFile.For(realm).DistinctBy(package => package.Id))
 			{
 				if (folders.TryGetValue(locked.Id, out string? name))
 				{

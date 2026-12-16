@@ -49,13 +49,15 @@ public static class InstallCommands
 		if (args.Positional.Count == 0 && !browse)
 		{
 			throw new CraterException(
-				$"Usage: {Fmt.Cmd("crater add <scope/name^> [--client|--server|--dev]")}, or {Fmt.Cmd("crater add --packages-list [search]")} to pick from a list");
+				$"Usage: {Fmt.Cmd("crater add <scope/name^> [--client|--server|--dev|--relative[=folder]]")}, " +
+				$"or {Fmt.Cmd("crater add --packages-list [search]")} to pick from a list");
 		}
 
 		Project project = Common.LoadProject();
 		Prompter prompt = Common.PrompterFor(project, args);
 		Realm realm = Common.RealmFlag(args) ?? DefaultRealm(project);
 		bool interactive = Terminal.CanPrompt && !args.Has("y", "yes");
+		bool relative = args.Has("relative");
 		List<DependencySpec> specs = [];
 
 		if (browse)
@@ -71,10 +73,17 @@ public static class InstallCommands
 				specs.Add(await AddPicker.ChooseRegistryAsync(project, DependencySpec.Parse(raw), interactive));
 			}
 		}
+
 		List<MonorepositoryPicker.Choice> choices = [];
 
 		foreach (DependencySpec spec in specs)
 		{
+			if (relative)
+			{
+				choices.Add(new MonorepositoryPicker.Choice(spec, realm));
+				continue;
+			}
+
 			List<MonorepositoryPicker.Choice>? expanded = await MonorepositoryPicker.ExpandAsync(project, spec, Common.RealmFlag(args), realm, interactive);
 
 			choices.AddRange(expanded ?? [new MonorepositoryPicker.Choice(spec, realm)]);
@@ -82,17 +91,25 @@ public static class InstallCommands
 
 		JsonObject manifest = Json.ReadObject(project.ManifestPath);
 
+		if (relative && args.Value("relative") is string folder)
+		{
+			manifest["relative"] = folder;
+		}
+
 		foreach (MonorepositoryPicker.Choice choice in choices)
 		{
-			JsonArray list = ManifestEditor.ListFor(manifest, choice.Realm.ManifestField());
+			string field = relative ? "import_relative" : choice.Realm.ManifestField();
+			JsonArray list = ManifestEditor.ListFor(manifest, field);
 
 			ManifestEditor.RemoveWhere(list, existing => existing.LinkName.Equals(choice.Spec.LinkName, StringComparison.OrdinalIgnoreCase));
 			list.Add(choice.Spec.ToString());
 		}
 
-		string names = string.Join(", ", choices
-			.GroupBy(choice => choice.Realm)
-			.Select(group => $"{string.Join(", ", group.Select(choice => Fmt.Pkg(choice.Spec)))} to {Fmt.Val(group.Key.ManifestField())}"));
+		string names = relative
+			? $"{string.Join(", ", choices.Select(choice => Fmt.Pkg(choice.Spec)))} to {Fmt.Val("import_relative")}"
+			: string.Join(", ", choices
+				.GroupBy(choice => choice.Realm)
+				.Select(group => $"{string.Join(", ", group.Select(choice => Fmt.Pkg(choice.Spec)))} to {Fmt.Val(group.Key.ManifestField())}"));
 
 		if (!prompt.Confirm($"Add {names} in {Fmt.File(Manifest.FileName)}"))
 		{
@@ -108,7 +125,7 @@ public static class InstallCommands
 	{
 		if (args.Positional.Count == 0)
 		{
-			throw new CraterException($"Usage: {Fmt.Cmd("crater remove <scope/name|alias> [--client|--server|--dev]")}");
+			throw new CraterException($"Usage: {Fmt.Cmd("crater remove <scope/name|alias> [--client|--server|--dev|--relative]")}");
 		}
 
 		Project project = Common.LoadProject();
@@ -121,9 +138,16 @@ public static class InstallCommands
 		JsonObject manifest = Json.ReadObject(project.ManifestPath);
 		int removed = 0;
 
-		foreach (Realm realm in Realms.All.Where(realm => only is null || realm == only))
+		IEnumerable<string> fields = args.Has("relative")
+			? ["import_relative"]
+			: Realms.All
+				.Where(realm => only is null || realm == only)
+				.Select(realm => realm.ManifestField())
+				.Concat(only is null ? ["import_relative"] : []);
+
+		foreach (string field in fields)
 		{
-			if (manifest[realm.ManifestField()] is not JsonArray list)
+			if (manifest[field] is not JsonArray list)
 			{
 				continue;
 			}

@@ -145,7 +145,8 @@ public static class DoctorCommand
 
 	static void CheckLock(Project project, LockFile lockFile, Report report)
 	{
-		bool hasDependencies = Realms.All.Any(realm => project.Manifest.DepsFor(realm).Count > 0);
+		bool hasDependencies = Realms.All.Any(realm => project.Manifest.DepsFor(realm).Count > 0) ||
+			project.Manifest.ImportRelative.Count > 0;
 
 		if (!hasDependencies)
 		{
@@ -162,9 +163,21 @@ public static class DoctorCommand
 
 		foreach (Realm realm in Realms.All)
 		{
-			Dictionary<string, LockedPackage> locked = lockFile.For(realm).ToDictionary(package => package.Name);
+			Dictionary<string, LockedPackage> locked = lockFile.For(realm)
+				.GroupBy(package => package.Name)
+				.ToDictionary(
+					group => group.Key,
+					group => group
+						.OrderByDescending(package => package.Primary)
+						.ThenByDescending(package => SemVer.TryParse(package.Version, out SemVer version) ? version : new SemVer(0, 0, 0))
+						.First());
 			List<DependencySpec> specs = project.Manifest.DepsFor(realm).Select(raw => DependencySpec.Parse(raw)).ToList();
 			HashSet<string> overridden = project.Manifest.ParseOverrides().Select(spec => spec.FullName).ToHashSet();
+
+			if (realm == RelativeRealm(project))
+			{
+				specs.AddRange(project.Manifest.ImportRelative.Select(raw => DependencySpec.Parse(raw, $"import_relative in {Manifest.FileName}")));
+			}
 
 			foreach (DependencySpec spec in specs)
 			{
@@ -201,6 +214,9 @@ public static class DoctorCommand
 		}
 	}
 
+	static Realm RelativeRealm(Project project) =>
+		Realms.All.FirstOrDefault(realm => !string.IsNullOrWhiteSpace(project.Config.TryFolderFor(realm)), Realm.Client);
+
 	static void CheckFolders(Project project, LockFile lockFile, Report report)
 	{
 		foreach (Realm realm in Realms.All)
@@ -223,8 +239,20 @@ public static class DoctorCommand
 			string folder = project.Abs(folderName);
 			List<string> missing = [];
 			Dictionary<string, string> installed = PackageLayout.ReadMarker(folder);
+			HashSet<string> regular = project.Manifest.DepsFor(realm)
+				.Select(raw => DependencySpec.Parse(raw).FullName)
+				.ToHashSet();
+			HashSet<string> relative = realm == RelativeRealm(project)
+				? project.Manifest.ImportRelative
+					.Select(raw => DependencySpec.Parse(raw, $"import_relative in {Manifest.FileName}").FullName)
+					.ToHashSet()
+				: [];
 
-			foreach (LockedPackage package in packages)
+			missing.AddRange(installed
+				.Where(pair => pair.Key.StartsWith("#copy:", StringComparison.Ordinal) && !Directory.Exists(Path.Combine(folder, pair.Value)))
+				.Select(pair => pair.Value));
+
+			foreach (LockedPackage package in packages.Where(package => package.Primary))
 			{
 				bool present = installed.TryGetValue(package.Id, out string? packageFolder) && Directory.Exists(Path.Combine(folder, packageFolder));
 
@@ -233,7 +261,7 @@ public static class DoctorCommand
 					missing.Add(package.Id);
 				}
 
-				if (!package.Direct)
+				if (!package.Direct || (relative.Contains(package.Name) && !regular.Contains(package.Name)))
 				{
 					continue;
 				}
@@ -249,7 +277,7 @@ public static class DoctorCommand
 
 			if (missing.Count == 0)
 			{
-				report.Pass($"{Fmt.File(folderName + "/")} has {Fmt.Plural(packages.Count, "package", "packages")}");
+				report.Pass($"{Fmt.File(folderName + "/")} has {Fmt.Plural(packages.Count(package => package.Primary), "package", "packages")}");
 			}
 			else
 			{
