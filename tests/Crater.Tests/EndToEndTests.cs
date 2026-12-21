@@ -156,6 +156,57 @@ public sealed class EndToEndTests : IDisposable
 		Assert.Equal(3, settings["lunaut.definitions"]!.AsArray().Count);
 	}
 
+	[Fact]
+	public void LunautProjectsKeepPackageDefinitionsOutOfTheLuauLspList()
+	{
+		string core = NewPackage("t/core", "1.0.0", "init.luau", [], new()
+		{
+			["init.luau"] = "return {}\n",
+			["core.d.luau"] = "declare CORE: number\n",
+		});
+
+		string manifestPath = Path.Combine(core, "crater.json");
+		JsonObject manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+
+		manifest["definition_priority"] = 100;
+		File.WriteAllText(manifestPath, manifest.ToJsonString());
+		Assert.Equal(0, Crater(core, "publish", "-y"));
+
+		string game = NewPackage("t/game", "0.1.0", "src/init.luau", ["t/core^1"], []);
+		string settingsPath = Path.Combine(game, ".vscode", "settings.json");
+
+		Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+		File.WriteAllText(settingsPath, """
+			{
+			  "lunaut.platform": "roblox",
+			  "luau-lsp.sourcemap.enabled": true,
+			  "lunaut.definitions": [ { "path": "src/core.d.luau", "name": "@my-game", "priority": 50 } ],
+			  "luau-lsp.types.definitionFiles": {
+			    "@my-game": "src/core.d.luau",
+			    "@core@0.9.0": "Packages/core/core.d.luau"
+			  }
+			}
+			""");
+
+		Assert.Equal(0, Crater(game, "install", "-y"));
+
+		JsonObject settings = JsonNode.Parse(File.ReadAllText(settingsPath))!.AsObject();
+		List<JsonObject> lunaut = settings["lunaut.definitions"]!.AsArray().Select(item => item!.AsObject()).ToList();
+
+		Assert.Equal(["src/core.d.luau", "Packages/core/core.d.luau"], lunaut.Select(entry => entry["path"]!.GetValue<string>()));
+		Assert.Equal(100, lunaut[1]["priority"]!.GetValue<int>());
+		Assert.Equal(["@my-game"], settings["luau-lsp.types.definitionFiles"]!.AsObject().Select(pair => pair.Key));
+
+		File.WriteAllText(settingsPath, "{ \"luau-lsp.sourcemap.enabled\": true }");
+		File.Delete(Path.Combine(game, "crater.lock"));
+		Assert.Equal(0, Crater(game, "install", "-y"));
+
+		settings = JsonNode.Parse(File.ReadAllText(settingsPath))!.AsObject();
+
+		Assert.Null(settings["lunaut.definitions"]);
+		Assert.Equal("Packages/core/core.d.luau", settings["luau-lsp.types.definitionFiles"]!["@core@1.0.0"]!.GetValue<string>());
+	}
+
 	sealed class OldManifest
 	{
 		[System.Text.Json.Serialization.JsonPropertyName("path_to_definition_files")] public List<string> DefinitionFiles { get; set; } = [];

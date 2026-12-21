@@ -23,13 +23,10 @@ public static class Lunaut
 	const string RecommendationsFile = "extensions.json";
 
 	static readonly Lazy<bool> installed = new(() => Shell.Exists(Command) || HasEditorExtension(Home, ExtensionIds) || HasZedExtension());
-	static readonly Lazy<bool> luauLspInstalled = new(() => HasEditorExtension(Home, LuauLspExtensionIds));
 
 	static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
 	public static bool IsInstalled => installed.Value;
-
-	public static bool IsLuauLspInstalled => luauLspInstalled.Value;
 
 	public static bool IsDeclared(Project project, JsonObject settings)
 	{

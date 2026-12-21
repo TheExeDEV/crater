@@ -111,19 +111,17 @@ public static class VsCodeSettings
 
 	static (bool LuauLsp, bool Lunaut) Auto(Project project, JsonObject root)
 	{
-		bool luauLsp = Lunaut.UsesLuauLsp(project, root, Key);
-
 		if (Lunaut.IsDeclared(project, root))
 		{
-			return (luauLsp, true);
+			return (false, true);
 		}
 
-		if (!Lunaut.IsInstalled)
+		if (Lunaut.UsesLuauLsp(project, root, Key) || !Lunaut.IsInstalled)
 		{
 			return (true, false);
 		}
 
-		return (luauLsp || Lunaut.IsLuauLspInstalled, true);
+		return (false, true);
 	}
 
 	sealed record LunautEntry(string Package, string File, int? Priority, bool ShowAsModule, string? Name, string? Message, bool NameInFile);

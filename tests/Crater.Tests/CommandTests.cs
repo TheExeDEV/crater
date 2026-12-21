@@ -282,14 +282,82 @@ public sealed class CommandTests : IDisposable
 		JsonObject merged = JsonNode.Parse(File.ReadAllText(Path.Combine(root, ".darklua.json")))!["rules"]![1]!.AsObject();
 
 		Assert.Equal("./src/mine", merged["current"]!["aliases"]!["@mine"]!.GetValue<string>());
-		Assert.Equal("./src/shared", merged["current"]!["aliases"]!["@shared"]!.GetValue<string>());
+		Assert.Null(merged["current"]!["aliases"]!["@shared"]);
 		Assert.Equal("./Packages", merged["current"]!["aliases"]!["@Packages"]!.GetValue<string>());
+		Assert.True(merged["current"]!["use_luau_configuration"]!.GetValue<bool>());
 		Assert.Equal("wait_for_child", merged["target"]!["indexing_style"]!.GetValue<string>());
 
 		File.Delete(Path.Combine(root, ".darklua.json"));
 		File.WriteAllText(Path.Combine(root, "crater.settings.json"), "{ \"darklua\": false }");
 		Assert.Equal(0, Crater("install", "-y").ExitCode);
 		Assert.False(File.Exists(Path.Combine(root, ".darklua.json")));
+	}
+
+	[Fact]
+	public void DarkluaLeavesLuaurcAliasesToDarklua()
+	{
+		Assert.Equal(0, Crater("init", "--name", "t/game", "--template", "game", "-y").ExitCode);
+
+		Directory.CreateDirectory(Path.Combine(root, "src", "client"));
+		File.WriteAllText(Path.Combine(root, "src", "client", "main.client.luau"), "local Shared = require(\"@shared/Greeting\")\n");
+		File.WriteAllText(Path.Combine(root, ".luaurc"), "{ \"aliases\": { \"shared\": \"src/shared\", \"Packages\": \"Packages\" } }");
+
+		const string handWritten = """
+			{
+			  "rules": [
+			    {
+			      "rule": "convert_require",
+			      "current": {
+			        "name": "luau",
+			        "use_luau_configuration": true,
+			        "aliases": { "@shared": "./src/shared", "@Packages": "./Packages", "@stage": "./.build/stage" }
+			      },
+			      "target": { "name": "roblox", "rojo_sourcemap": ".build/sourcemap.json", "indexing_style": "wait_for_child" }
+			    }
+			  ]
+			}
+			""";
+
+		File.WriteAllText(Path.Combine(root, ".darklua.json"), handWritten);
+		Assert.Equal(0, Crater("install", "-y").ExitCode);
+
+		JsonObject rule() => JsonNode.Parse(File.ReadAllText(Path.Combine(root, ".darklua.json")))!["rules"]![0]!.AsObject();
+		JsonObject current = rule()["current"]!.AsObject();
+
+		Assert.Null(current["aliases"]!["@shared"]);
+		Assert.Null(current["aliases"]!["@Packages"]);
+		Assert.Equal("./.build/stage", current["aliases"]!["@stage"]!.GetValue<string>());
+		Assert.Equal(".build/sourcemap.json", rule()["target"]!["rojo_sourcemap"]!.GetValue<string>());
+		Assert.DoesNotContain("darklua", Crater("install", "-y").Output);
+
+		JsonObject disabled = JsonNode.Parse(File.ReadAllText(Path.Combine(root, ".darklua.json")))!.AsObject();
+
+		disabled["rules"]![0]!["current"]!["use_luau_configuration"] = false;
+		File.WriteAllText(Path.Combine(root, ".darklua.json"), disabled.ToJsonString());
+		Assert.Equal(0, Crater("install", "-y").ExitCode);
+
+		JsonObject copied = rule()["current"]!["aliases"]!.AsObject();
+
+		Assert.Equal("./src/shared", copied["@shared"]!.GetValue<string>());
+		Assert.Equal("./Packages", copied["@Packages"]!.GetValue<string>());
+		Assert.Equal("./.build/stage", copied["@stage"]!.GetValue<string>());
+	}
+
+	[Fact]
+	public void DarkluaCopiesAliasesOfACustomLuaurc()
+	{
+		Assert.Equal(0, Crater("init", "--name", "t/game", "--template", "game", "-y").ExitCode);
+
+		Directory.CreateDirectory(Path.Combine(root, "src", "client"));
+		File.WriteAllText(Path.Combine(root, "src", "client", "main.client.luau"), "local Shared = require(\"@shared/Greeting\")\n");
+		File.WriteAllText(Path.Combine(root, "crater.settings.json"), "{ \"luaurc_path\": \"src/config.luaurc\" }");
+		File.WriteAllText(Path.Combine(root, "src", "config.luaurc"), "{ \"aliases\": { \"shared\": \"shared\" } }");
+
+		Assert.Equal(0, Crater("install", "-y").ExitCode);
+
+		JsonObject current = JsonNode.Parse(File.ReadAllText(Path.Combine(root, ".darklua.json")))!["rules"]![0]!["current"]!.AsObject();
+
+		Assert.Equal("./src/shared", current["aliases"]!["@shared"]!.GetValue<string>());
 	}
 
 	[Fact]

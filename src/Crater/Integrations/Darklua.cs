@@ -13,6 +13,7 @@ public static partial class Darklua
 	public const string Output = "dist";
 	public const string Sourcemap = "sourcemap.json";
 	const string BuildScript = "build";
+	const string LuauConfiguration = "use_luau_configuration";
 
 	[GeneratedRegex(@"\brequire\s*\(?\s*[""'`]@[A-Za-z_]")]
 	private static partial Regex AliasRequire();
@@ -131,26 +132,40 @@ public static partial class Darklua
 
 		if (rule["current"] is not JsonObject current)
 		{
-			current = new JsonObject { ["name"] = "luau" };
+			current = new JsonObject { ["name"] = "luau", [LuauConfiguration] = true };
 			rule["current"] = current;
 		}
 
 		JsonObject aliases = current["aliases"] as JsonObject ?? [];
+		bool readsLuaurc = ReadsLuaurc(project, current);
+		Dictionary<string, string> luaurc = new(StringComparer.Ordinal);
 
 		foreach ((string name, string target) in LuaurcAliases(project))
 		{
-			aliases["@" + name] = target;
+			luaurc["@" + name] = target;
+		}
+
+		foreach ((string name, string target) in luaurc)
+		{
+			SetAlias(aliases, name, target, readsLuaurc);
 		}
 
 		foreach ((Realm _, string folder, string alias, bool vendor) in project.Config.AliasedFolders())
 		{
 			if (!vendor || Directory.Exists(project.Abs(folder)))
 			{
-				aliases["@" + alias] = "./" + folder;
+				SetAlias(aliases, "@" + alias, "./" + folder, readsLuaurc && luaurc.ContainsKey("@" + alias));
 			}
 		}
 
-		current["aliases"] = aliases.DeepClone();
+		if (aliases.Count > 0)
+		{
+			current["aliases"] = aliases.DeepClone();
+		}
+		else
+		{
+			current.Remove("aliases");
+		}
 
 		if (rule["target"] is not JsonObject)
 		{
@@ -167,6 +182,44 @@ public static partial class Darklua
 		}
 
 		return config;
+	}
+
+	static void SetAlias(JsonObject aliases, string name, string target, bool inLuaurc)
+	{
+		if (!inLuaurc)
+		{
+			aliases[name] = target;
+			return;
+		}
+
+		if (aliases[name] is JsonValue value && value.TryGetValue(out string? existing) && existing == target)
+		{
+			aliases.Remove(name);
+		}
+	}
+
+	static bool ReadsLuaurc(Project project, JsonObject current)
+	{
+		if (current[LuauConfiguration] is JsonValue value && value.TryGetValue(out bool enabled) && !enabled)
+		{
+			return false;
+		}
+
+		string path = LuauRc.PathIn(project);
+
+		if (Path.GetFileName(path) != LuauRc.FileName || !File.Exists(path))
+		{
+			return false;
+		}
+
+		string directory = Path.GetDirectoryName(path)!;
+
+		return Roots(project).All(root =>
+		{
+			string relative = Path.GetRelativePath(directory, project.Abs(root));
+
+			return !Path.IsPathRooted(relative) && !relative.StartsWith("..", StringComparison.Ordinal);
+		});
 	}
 
 	static IEnumerable<(string Name, string Target)> LuaurcAliases(Project project)
