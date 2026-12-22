@@ -40,7 +40,7 @@ public static class AuditCommand
 
 		if (!InstallState.IsCurrent(project, lockFile))
 		{
-			items.Add(new Item(Level.Warning, Manifest.FileName, $"the installed packages do not match {Manifest.FileName} any more, run {Fmt.Cmd("crater install")}"));
+			items.Add(new Item(Level.Warning, project.Manifest.File, $"the installed packages do not match {project.Manifest.File} any more, run {Fmt.Cmd("crater install")}"));
 		}
 
 		List<UpdateCandidate> plan;

@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Crater.Util;
 
@@ -21,9 +23,30 @@ public sealed class TomlTable : Dictionary<string, object>
 	public TomlTable? Table(string key) => TryGetValue(key, out object? value) ? value as TomlTable : null;
 }
 
+public static partial class TomlText
+{
+	[GeneratedRegex(@"^[A-Za-z0-9_\-]+$")]
+	private static partial Regex BareKeyRegex();
+
+	public static string Key(string key) => BareKeyRegex().IsMatch(key) ? key : Quote(key);
+
+	public static string Quote(string text) => $"\"{text.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";
+}
+
 public static class Toml
 {
-	public static TomlTable Parse(string text, string source)
+	static readonly Dictionary<char, char> Escapes = new()
+	{
+		['b'] = '\b',
+		['t'] = '\t',
+		['n'] = '\n',
+		['f'] = '\f',
+		['r'] = '\r',
+	};
+
+	static readonly Dictionary<char, int> UnicodeEscapes = new() { ['u'] = 4, ['U'] = 8 };
+
+	public static TomlTable Parse(string text, string source, bool strict = false)
 	{
 		TomlTable root = new();
 		TomlTable current = root;
@@ -49,6 +72,11 @@ public static class Toml
 			{
 				if (line.StartsWith('['))
 				{
+					if (strict && (line.StartsWith("[[") || !line.EndsWith(']')))
+					{
+						throw new FormatException("expected a [table]");
+					}
+
 					current = OpenSection(root, line);
 					continue;
 				}
@@ -60,11 +88,17 @@ public static class Toml
 					throw new FormatException("expected key = value");
 				}
 
-				string key = UnquoteKey(line[..equals].Trim());
+				string key = line[..equals].Trim();
 				int position = equals + 1;
-				object value = ParseValue(line, ref position);
+				object value = ParseValue(line, ref position, strict);
 
-				current[key] = value;
+				if (strict)
+				{
+					SetStrict(current, key, value, line[position..]);
+					continue;
+				}
+
+				current[UnquoteKey(key)] = value;
 			}
 			catch (FormatException exception)
 			{
@@ -73,6 +107,32 @@ public static class Toml
 		}
 
 		return root;
+	}
+
+	static void SetStrict(TomlTable table, string path, object value, string rest)
+	{
+		if (rest.Trim().Length > 0)
+		{
+			throw new FormatException($"unexpected {Fmt.Val(rest.Trim())} after the value");
+		}
+
+		List<string> parts = SplitKey(path).Select(part => UnquoteKey(part.Trim())).ToList();
+
+		foreach (string part in parts[..^1])
+		{
+			if (!table.TryGetValue(part, out object? child))
+			{
+				child = new TomlTable();
+				table[part] = child;
+			}
+
+			table = child as TomlTable ?? throw new FormatException($"{Fmt.Val(part)} is not a table");
+		}
+
+		if (!table.TryAdd(parts[^1], value))
+		{
+			throw new FormatException($"{Fmt.Val(parts[^1])} is set twice");
+		}
 	}
 
 	static TomlTable OpenSection(TomlTable root, string line)
@@ -127,7 +187,7 @@ public static class Toml
 		return parts;
 	}
 
-	static object ParseValue(string text, ref int position)
+	static object ParseValue(string text, ref int position, bool strict)
 	{
 		SkipSpaces(text, ref position);
 
@@ -145,12 +205,12 @@ public static class Toml
 
 		if (first == '[')
 		{
-			return ParseArray(text, ref position);
+			return ParseArray(text, ref position, strict);
 		}
 
 		if (first == '{')
 		{
-			return ParseInlineTable(text, ref position);
+			return ParseInlineTable(text, ref position, strict);
 		}
 
 		int start = position;
@@ -166,8 +226,23 @@ public static class Toml
 		{
 			"true" => true,
 			"false" => false,
+			_ when strict => ParseNumber(bare),
 			_ => bare,
 		};
+	}
+
+	static object ParseNumber(string bare)
+	{
+		string digits = bare.Replace("_", "");
+
+		if (long.TryParse(digits, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long whole))
+		{
+			return whole;
+		}
+
+		return double.TryParse(digits, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+			? number
+			: throw new FormatException($"put {Fmt.Val(bare)} in quotes");
 	}
 
 	static string ParseString(string text, ref int position)
@@ -182,7 +257,7 @@ public static class Toml
 			if (quote == '"' && text[position] == '\\' && position + 1 < text.Length)
 			{
 				position++;
-				builder.Append(text[position] switch { 'n' => '\n', 't' => '\t', _ => text[position] });
+				AppendEscape(builder, text, ref position);
 			}
 			else
 			{
@@ -202,7 +277,29 @@ public static class Toml
 		return builder.ToString();
 	}
 
-	static List<object> ParseArray(string text, ref int position)
+	static void AppendEscape(StringBuilder builder, string text, ref int position)
+	{
+		char escape = text[position];
+
+		if (!UnicodeEscapes.TryGetValue(escape, out int length))
+		{
+			builder.Append(Escapes.GetValueOrDefault(escape, escape));
+			return;
+		}
+
+		int start = position + 1;
+		bool complete = start + length <= text.Length;
+
+		if (!complete || !int.TryParse(text.AsSpan(start, length), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int code) || !Rune.IsValid(code))
+		{
+			throw new FormatException($"\\{escape} needs {length} hexadecimal digits of a character");
+		}
+
+		builder.Append(new Rune(code).ToString());
+		position += length;
+	}
+
+	static List<object> ParseArray(string text, ref int position, bool strict)
 	{
 		List<object> items = [];
 
@@ -223,7 +320,7 @@ public static class Toml
 				return items;
 			}
 
-			items.Add(ParseValue(text, ref position));
+			items.Add(ParseValue(text, ref position, strict));
 			SkipSpaces(text, ref position);
 
 			if (position < text.Length && text[position] == ',')
@@ -233,7 +330,7 @@ public static class Toml
 		}
 	}
 
-	static TomlTable ParseInlineTable(string text, ref int position)
+	static TomlTable ParseInlineTable(string text, ref int position, bool strict)
 	{
 		TomlTable table = new();
 
@@ -264,7 +361,7 @@ public static class Toml
 			string key = UnquoteKey(text[position..equals].Trim());
 
 			position = equals + 1;
-			table[key] = ParseValue(text, ref position);
+			table[key] = ParseValue(text, ref position, strict);
 
 			SkipSpaces(text, ref position);
 
@@ -322,15 +419,19 @@ public static class Toml
 
 	static int FindEquals(string line)
 	{
-		bool inQuotes = false;
+		char? quote = null;
 
 		for (int i = 0; i < line.Length; i++)
 		{
-			if (line[i] == '"')
+			if (quote is null && line[i] is '"' or '\'')
 			{
-				inQuotes = !inQuotes;
+				quote = line[i];
 			}
-			else if (line[i] == '=' && !inQuotes)
+			else if (quote == line[i])
+			{
+				quote = null;
+			}
+			else if (line[i] == '=' && quote is null)
 			{
 				return i;
 			}
@@ -347,7 +448,11 @@ public static class Toml
 		{
 			char current = line[i];
 
-			if (quote is null && current is '"' or '\'')
+			if (quote == '"' && current == '\\')
+			{
+				i++;
+			}
+			else if (quote is null && current is '"' or '\'')
 			{
 				quote = current;
 			}

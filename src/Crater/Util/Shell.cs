@@ -23,6 +23,35 @@ public static class Shell
 		}
 	}
 
+	public static string? FindOnPath(string program)
+	{
+		string[] names = OperatingSystem.IsWindows() ? [program + ".exe", program + ".cmd"] : [program];
+
+		return (Environment.GetEnvironmentVariable("PATH") ?? "")
+			.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+			.SelectMany(directory => names.Select(name => Path.Combine(directory, name)))
+			.FirstOrDefault(File.Exists);
+	}
+
+	public static int RunProgram(string program, IEnumerable<string> arguments, string workingDirectory)
+	{
+		ProcessStartInfo info = new(program, arguments) { WorkingDirectory = workingDirectory, UseShellExecute = false };
+
+		try
+		{
+			using Process process = Process.Start(info)
+				?? throw new CraterException($"Could not start {Fmt.Cmd(program)}");
+
+			process.WaitForExit();
+
+			return process.ExitCode;
+		}
+		catch (Win32Exception)
+		{
+			throw new CraterException($"{Fmt.Cmd(program)} is not installed or not on PATH.");
+		}
+	}
+
 	public static ShellResult Capture(string program, IEnumerable<string> arguments, string workingDirectory)
 	{
 		ProcessStartInfo info = new(program)

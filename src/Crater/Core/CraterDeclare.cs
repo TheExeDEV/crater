@@ -54,7 +54,7 @@ public static class CraterDeclare
 				["crater_settings"] = ProjectCommands.SchemaUrl("crater.settings.schema.json"),
 			},
 			["registries"] = Object(NamedRegistries.BuiltinNames.Select(name => (name, (JsonNode?)NamedRegistries.Location(name, null)))),
-			["realms"] = Object(Realms.All.Select(realm => (realm.ManifestField(), (JsonNode?)realm.Key()))),
+			["realms"] = Object(Realms.Luau.Select(realm => (realm.ManifestField(), (JsonNode?)realm.Key()))),
 			["dependency"] = new JsonObject
 			{
 				["pattern"] = DependencySpec.Pattern,
@@ -96,14 +96,14 @@ public static class CraterDeclare
 		return new JsonObject
 		{
 			["field"] = "vendor_packages",
-			["realms"] = new JsonArray(Realms.All.Select(realm => (JsonNode?)realm.Key()).ToArray()),
+			["realms"] = new JsonArray(Realms.Luau.Select(realm => (JsonNode?)realm.Key()).ToArray()),
 			["folder"] = string.Join('/', folders[0][..common]),
 			["lock_section"] = "vendor",
 			["artifact_path"] = "<vendor folder of the realm>/<alias>, the same path as in development",
 			["package_root"] = "package_root",
 			["prepack_script"] = Packer.PrepackScript,
-			["lists"] = Object(Realms.All.Select(realm => (realm.ManifestField(), (JsonNode?)realm.Key()))),
-			["folders"] = Object(Realms.All.Select(realm => (realm.Key(), (JsonNode?)new JsonObject
+			["lists"] = Object(Realms.Luau.Select(realm => (realm.ManifestField(), (JsonNode?)realm.Key()))),
+			["folders"] = Object(Realms.Luau.Select(realm => (realm.Key(), (JsonNode?)new JsonObject
 			{
 				["path"] = settings.VendorFolder(realm),
 				["alias"] = settings.VendorAlias(realm),

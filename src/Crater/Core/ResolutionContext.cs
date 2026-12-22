@@ -25,7 +25,7 @@ public sealed class ResolutionContext
 		defaultRegistry = project.OpenRegistry();
 		sources = new SourceSet(project, lockFile, update);
 		overrides = project.Manifest.ParseOverrides().ToDictionary(spec => spec.FullName);
-		relativeRealm = Realms.All.FirstOrDefault(realm => !string.IsNullOrWhiteSpace(project.Config.TryFolderFor(realm)), Realm.Client);
+		relativeRealm = Realms.Luau.FirstOrDefault(realm => !string.IsNullOrWhiteSpace(project.Config.TryFolderFor(realm)), Realm.Client);
 	}
 
 	public IRegistry? DefaultRegistry => defaultRegistry;
@@ -46,7 +46,7 @@ public sealed class ResolutionContext
 	public async Task<ResolvedGraph> ResolveRealmAsync(Realm realm)
 	{
 		List<DependencySpec> roots = project.Manifest.DepsFor(realm)
-			.Select(raw => DependencySpec.Parse(raw, $"{realm.ManifestField()} in {Manifest.FileName}"))
+			.Select(raw => DependencySpec.Parse(raw, $"{realm.FieldLabel()} in {project.Manifest.File}"))
 			.ToList();
 
 		List<DependencySpec> relativeRoots = realm == relativeRealm
@@ -72,6 +72,7 @@ public sealed class ResolutionContext
 		ResolveRequest request = new()
 		{
 			Realm = realm,
+			RootOwner = project.Manifest.File,
 			Roots = roots,
 			RelativeRoots = relativeRoots,
 			RootRelative = project.Manifest.Relative,
@@ -96,7 +97,7 @@ public sealed class ResolutionContext
 			graphs[realm] = await context.ResolveRealmAsync(realm);
 		}
 
-		foreach (Realm realm in Realms.All)
+		foreach (Realm realm in Realms.Luau)
 		{
 			vendor[realm] = await context.ResolveVendorAsync(realm);
 		}

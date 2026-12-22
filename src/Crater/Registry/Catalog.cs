@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Crater.Models;
 using Crater.Util;
 
 namespace Crater.Registry;
@@ -102,6 +103,7 @@ public sealed class CatalogEntry
 	[JsonPropertyName("interface")] public bool? Interface { get; set; }
 	[JsonPropertyName("realized_interfaces")] public List<string>? RealizedInterfaces { get; set; }
 	[JsonPropertyName("monorepository")] public bool? Monorepository { get; set; }
+	[JsonPropertyName("language")] public string? Language { get; set; }
 
 	public static CatalogEntry From(RegistryIndex index, RegistryRelease latest)
 	{
@@ -121,6 +123,7 @@ public sealed class CatalogEntry
 			Interface = latest.Manifest.IsInterface ? true : null,
 			RealizedInterfaces = latest.Manifest.RealizedInterfaces is { Count: > 0 } realized ? realized.Select(name => name.ToLowerInvariant()).ToList() : null,
 			Monorepository = latest.Manifest.IsMonorepository ? true : null,
+			Language = latest.Manifest.IsSkid ? SkidOptions.Language : null,
 		};
 	}
 

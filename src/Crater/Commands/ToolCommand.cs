@@ -72,7 +72,7 @@ public static class ToolCommand
 		{
 			if (announce)
 			{
-				Out.Info($"No tools in {Fmt.File(Manifest.FileName)}. Add one with {Fmt.Cmd("crater tool add rojo")}.");
+				Out.Info($"No tools in {Fmt.File(manifest.File)}. Add one with {Fmt.Cmd("crater tool add rojo")}.");
 			}
 
 			return;
@@ -146,7 +146,7 @@ public static class ToolCommand
 		else
 		{
 			Project project = Common.LoadProject();
-			JsonObject manifest = Json.ReadObject(project.ManifestPath);
+			JsonObject manifest = ManifestEditor.Read(project);
 			JsonObject tools = manifest["tools"] as JsonObject ?? [];
 
 			foreach ((string name, string spec) in added)
@@ -155,7 +155,7 @@ public static class ToolCommand
 			}
 
 			manifest["tools"] = tools;
-			ManifestFile.Write(project.ManifestPath, manifest);
+			ManifestEditor.Write(project, manifest);
 		}
 
 		WarnIfShimsHidden(added.Keys);
@@ -192,14 +192,14 @@ public static class ToolCommand
 		else
 		{
 			Project project = Common.LoadProject();
-			JsonObject manifest = Json.ReadObject(project.ManifestPath);
+			JsonObject manifest = ManifestEditor.Read(project);
 
 			if (manifest["tools"] is not JsonObject tools || !tools.Remove(name))
 			{
-				throw new CraterException($"{Fmt.Val(name)} is not in {Fmt.File(Manifest.FileName)}.");
+				throw new CraterException($"{Fmt.Val(name)} is not in {Fmt.File(project.Manifest.File)}.");
 			}
 
-			ManifestFile.Write(project.ManifestPath, manifest);
+			ManifestEditor.Write(project, manifest);
 		}
 
 		Out.Ok($"Removed {name}");
@@ -238,7 +238,7 @@ public static class ToolCommand
 
 			return await ToolStore.InstallAsync(name, spec);
 		}
-		catch (CraterException) when (OnPath(name) && RunsFromPath(name))
+		catch (CraterException) when (Shell.FindOnPath(name) is not null && RunsFromPath(name))
 		{
 			return name;
 		}
@@ -256,23 +256,13 @@ public static class ToolCommand
 		}
 	}
 
-	static bool OnPath(string name)
-	{
-		string separator = OperatingSystem.IsWindows() ? ";" : ":";
-		string[] candidates = OperatingSystem.IsWindows() ? [name + ".exe", name + ".cmd"] : [name];
-
-		return (Environment.GetEnvironmentVariable("PATH") ?? "")
-			.Split(separator, StringSplitOptions.RemoveEmptyEntries)
-			.Any(directory => candidates.Any(candidate => File.Exists(Path.Combine(directory, candidate))));
-	}
-
 	static (ToolSpec Spec, string From) Resolve(string name)
 	{
 		Manifest? manifest = FindManifest(Environment.CurrentDirectory);
 
 		if (manifest?.Tools?.TryGetValue(name, out string? pinned) == true)
 		{
-			return (ToolSpec.Parse(name, pinned), Manifest.FileName);
+			return (ToolSpec.Parse(name, pinned), manifest.File);
 		}
 
 		if (ReadGlobal().TryGetValue(name, out string? global))
@@ -289,11 +279,9 @@ public static class ToolCommand
 	{
 		for (DirectoryInfo? current = new(start); current is not null; current = current.Parent)
 		{
-			string path = Path.Combine(current.FullName, Manifest.FileName);
-
-			if (File.Exists(path))
+			if (Manifest.FindIn(current.FullName).Count > 0)
 			{
-				return Json.ReadFile<Manifest>(path);
+				return Manifest.Load(Manifest.PathIn(current.FullName));
 			}
 		}
 

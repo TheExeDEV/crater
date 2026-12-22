@@ -68,7 +68,7 @@ public sealed class LocalRegistry(string root) : IRegistry
 		if (index.Versions.Any(existing => existing.Version == release.Version))
 		{
 			throw new CraterException(
-				$"{Fmt.Pkg($"{fullName}@{release.Version}")} is already published. Bump the version in crater.json.");
+				$"{Fmt.Pkg($"{fullName}@{release.Version}")} is already published. Bump the version in {release.Manifest.File}.");
 		}
 
 		Directory.CreateDirectory(directory);

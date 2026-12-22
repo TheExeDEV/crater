@@ -16,6 +16,9 @@ public static partial class ReportCommands
 	public static void Size()
 	{
 		Project project = Common.LoadProject();
+
+		Common.RequireLuau(project, "size");
+
 		List<InstalledPackage> installed = InstalledPackages.Load(project);
 		Dictionary<(Realm, string), (int Modules, long Bytes)> own = installed.ToDictionary(
 			package => (package.Realm, package.Locked.Id),
@@ -91,6 +94,11 @@ public static partial class ReportCommands
 		if (PackageMeta.Read(directory) is { License.Length: > 0 } meta)
 		{
 			return meta.License;
+		}
+
+		if (PackageFiles.ManifestIn(directory) is { IsSkid: true } skid)
+		{
+			return skid.License.Trim();
 		}
 
 		string manifest = Path.Combine(directory, Manifest.FileName);

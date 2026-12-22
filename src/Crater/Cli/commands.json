@@ -10,8 +10,8 @@
 			"commands": [
 				{
 					"name": "init",
-					"flags": ["--name <scope/name>", "--registry <location>", "-t, --template <game|library|plugin>"],
-					"help": [["init [--name scope/name] [--template game|library|plugin]", "create crater.json, optionally a whole project"]]
+					"flags": ["--name <scope/name>", "--registry <location>", "-t, --template <game|library|plugin|skid>"],
+					"help": [["init [--name scope/name] [--template game|library|plugin|skid]", "create crater.json, optionally a whole project"]]
 				},
 				{
 					"name": "import",
@@ -23,6 +23,11 @@
 					"name": "bump",
 					"subcommands": ["patch", "minor", "major"],
 					"help": [["bump [patch|minor|major]", "raise the version: 0.0.9 becomes 0.1.0"]]
+				},
+				{
+					"name": "build",
+					"flags": ["--release", "-w, --workspace", "-p, --package <name>"],
+					"help": [["build [--release] [--workspace] [-p name]", "build a SkidLang project, or run the build script"]]
 				},
 				{
 					"name": "run",

@@ -12,6 +12,8 @@ public static class PatchCommand
 	{
 		Project project = Common.LoadProject();
 
+		Common.RequireLuau(project, "patch");
+
 		if (args.First is null)
 		{
 			List(project);

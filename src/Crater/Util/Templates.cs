@@ -23,7 +23,7 @@ public static class Templates
 			using Stream stream = assembly.GetManifestResourceStream(resource)!;
 			using StreamReader reader = new(stream);
 
-			yield return (normalized[prefix.Length..], Fill(reader.ReadToEnd(), values));
+			yield return (Fill(normalized[prefix.Length..], values), Fill(reader.ReadToEnd(), values));
 		}
 	}
 

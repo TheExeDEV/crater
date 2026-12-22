@@ -18,7 +18,7 @@ public static class InspectCommands
 
 		if (!project.Manifest.AllDependencies().Any())
 		{
-			Out.Info($"No dependencies in {Fmt.File(Manifest.FileName)}.");
+			Out.Info($"No dependencies in {Fmt.File(project.Manifest.File)}.");
 
 			if (Out.Quiet)
 			{
@@ -73,7 +73,7 @@ public static class InspectCommands
 
 		if (shown.Any(candidate => candidate.HasNewer))
 		{
-			Out.Info($"{Fmt.Val("Latest")} is outside the requirement in {Fmt.File(Manifest.FileName)}. {Fmt.Cmd("crater update -i")} can change it.");
+			Out.Info($"{Fmt.Val("Latest")} is outside the requirement in {Fmt.File(project.Manifest.File)}. {Fmt.Cmd("crater update -i")} can change it.");
 		}
 
 		if (shown.Any(candidate => candidate.Installed is null))
@@ -121,7 +121,7 @@ public static class InspectCommands
 		{
 			JsonObject realms = [];
 
-			foreach (Realm realm in Realms.All)
+			foreach (Realm realm in project.Manifest.IsSkid ? [Realm.Skid] : Realms.Luau)
 			{
 				realms[realm.Key()] = JsonSerializer.SerializeToNode(lockFile.For(realm).ToList(), Json.Options);
 			}
@@ -147,7 +147,7 @@ public static class InspectCommands
 				continue;
 			}
 
-			Out.Heading($"{project.Config.FolderFor(realm)}/ ({realm.ManifestField()})");
+			Out.Heading($"{project.Config.FolderFor(realm)}/ ({realm.FieldLabel()})");
 
 			HashSet<string> printed = [];
 
@@ -216,13 +216,13 @@ public static class InspectCommands
 			found = true;
 			List<List<string>> chains = FindChains(byName, target);
 
-			Out.Heading($"{project.Config.FolderFor(realm)}/ ({realm.ManifestField()})");
+			Out.Heading($"{project.Config.FolderFor(realm)}/ ({realm.FieldLabel()})");
 
 			foreach (List<string> chain in chains.Take(20))
 			{
 				string path = string.Join(" → ", chain.Select(name => Fmt.Pkg($"{name}@{byName[name].Version}")));
 
-				Out.Info($"  {Fmt.File(Manifest.FileName)} → {path}");
+				Out.Info($"  {Fmt.File(project.Manifest.File)} → {path}");
 			}
 
 			if (chains.Count > 20)
@@ -330,7 +330,8 @@ public static class InspectCommands
 
 		Out.Info("");
 		PrintField("install", Fmt.Cmd($"\"{(spec.RegistryName is null ? "" : spec.RegistryName + "#")}{name}^{latest.Version}\""));
-		PrintField("realm", manifest.ImportTo);
+		PrintField("realm", manifest.IsSkid ? "" : manifest.ImportTo);
+		PrintField("language", manifest.IsSkid ? "SkidLang" : "");
 		PrintField("license", manifest.License);
 		PrintField("authors", string.Join(", ", manifest.Authors));
 		PrintField("owners", string.Join(", ", index.Owners ?? []));
@@ -342,13 +343,13 @@ public static class InspectCommands
 		PrintField("implements", string.Join(", ", (manifest.RealizedInterfaces ?? []).Select(item => Fmt.Pkg(item))));
 		PrintField("packages", string.Join(", ", (manifest.MonorepositoryElements ?? []).Select(pair => $"{pair.Key} {Fmt.Pkg(pair.Value)}")));
 
-		foreach (Realm realm in new[] { Realm.Client, Realm.Server })
+		foreach (Realm realm in new[] { Realm.Client, Realm.Server, Realm.Skid })
 		{
 			List<string> dependencies = manifest.DepsFor(realm);
 
 			if (dependencies.Count > 0)
 			{
-				PrintField(realm.ManifestField(), string.Join(", ", dependencies.Select(dependency => Fmt.Pkg(dependency))));
+				PrintField(realm.FieldLabel(), string.Join(", ", dependencies.Select(dependency => Fmt.Pkg(dependency))));
 			}
 		}
 

@@ -110,6 +110,9 @@ public static class Program
 			case "run":
 				return ProjectCommands.Run(args);
 
+			case "build":
+				return await BuildCommand.RunAsync(args);
+
 			case "dev":
 				return await DevCommand.RunAsync(args);
 

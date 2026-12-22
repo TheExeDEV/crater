@@ -14,6 +14,9 @@ public static class DevCommand
 	public static async Task<int> RunAsync(Args args)
 	{
 		Project project = Common.LoadProject();
+
+		Common.RequireLuau(project, "dev");
+
 		List<Process> children = [];
 		List<(string Executable, string[] Arguments)> commands = [];
 		using CancellationTokenSource stop = new();
@@ -71,7 +74,7 @@ public static class DevCommand
 				IncludeSubdirectories = false,
 			};
 
-			watcher.Filters.Add(Manifest.FileName);
+			watcher.Filters.Add(project.Manifest.File);
 			watcher.Filters.Add(ProjectConfig.FileName);
 
 			SemaphoreSlim changed = new(0);
@@ -82,7 +85,7 @@ public static class DevCommand
 			watcher.EnableRaisingEvents = true;
 
 			Out.Info("");
-			Out.Ok($"Watching {Fmt.File(Manifest.FileName)} and {Fmt.File(ProjectConfig.FileName)}. Press {Fmt.Cmd("Ctrl+C")} to stop.");
+			Out.Ok($"Watching {Fmt.File(project.Manifest.File)} and {Fmt.File(ProjectConfig.FileName)}. Press {Fmt.Cmd("Ctrl+C")} to stop.");
 
 			while (!stop.IsCancellationRequested)
 			{

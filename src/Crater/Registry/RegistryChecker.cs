@@ -220,18 +220,16 @@ public sealed partial class RegistryChecker(string root)
 			Errors.Add($"{Fmt.Pkg(label)}: sha256 is {Fmt.Val(sha)}, {Fmt.File(RegistryIndex.FileName)} says {Fmt.Val(release.Sha256)}");
 		}
 
-		string? manifestText = Try(() => Packer.ReadText(archive, Manifest.FileName), $"{label} archive");
-
-		if (manifestText is null)
-		{
-			Errors.Add($"{Fmt.Pkg(label)}: archive has no {Fmt.File(Manifest.FileName)}");
-			return;
-		}
-
-		Manifest? packed = Try(() => Json.Parse<Manifest>(manifestText, $"{label}/{Manifest.FileName}"), label);
+		int problems = Errors.Count;
+		Manifest? packed = Try(() => Packer.ManifestIn(archive, label), $"{label} archive");
 
 		if (packed is null)
 		{
+			if (Errors.Count == problems)
+			{
+				Errors.Add($"{Fmt.Pkg(label)}: archive has no {Fmt.File(Manifest.FileName)} or {Fmt.File($"name{CraterFile.Extension}")}");
+			}
+
 			return;
 		}
 
@@ -265,7 +263,9 @@ public sealed partial class RegistryChecker(string root)
 			}
 		}
 
-		return left.ImportTo == right.ImportTo &&
+		return left.IsSkid == right.IsSkid &&
+			left.Skid?.Type == right.Skid?.Type &&
+			left.ImportTo == right.ImportTo &&
 			left.PathToMain == right.PathToMain &&
 			left.Relative == right.Relative &&
 			left.ImportRelative.SequenceEqual(right.ImportRelative);

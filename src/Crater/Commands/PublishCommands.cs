@@ -90,7 +90,9 @@ public static class PublishCommands
 
 		if (!manifest.CanPublish)
 		{
-			throw new CraterException($"Publishing is disabled: {Fmt.File(Manifest.FileName)} has {Fmt.Val("\"can_publish\": false")}.");
+			throw new CraterException(manifest.IsSkid
+				? $"Publishing is disabled. To allow it, set {Fmt.Val("publish = true")} in {Fmt.Val($"[{CraterFile.PackageTable}]")} of {Fmt.File(manifest.File)}."
+				: $"Publishing is disabled: {Fmt.File(manifest.File)} has {Fmt.Val("\"can_publish\": false")}.");
 		}
 
 		manifest.ValidateForPublish();
@@ -109,7 +111,7 @@ public static class PublishCommands
 			Version = SemVer.Parse(manifest.Version).ToString(),
 			Sha256 = PackageCache.Sha256(archive),
 			PublishedAt = DateTimeOffset.UtcNow,
-			Manifest = Json.ReadFile<Manifest>(project.ManifestPath),
+			Manifest = Manifest.Load(project.ManifestPath),
 		};
 
 		release.Scripts = PackageScripts.InArchive(archive, release.Manifest, $"{manifest.Name}@{release.Version}");
@@ -177,7 +179,7 @@ public static class PublishCommands
 		{
 			throw new CraterException(
 				$"{Fmt.File(registry.Location)} is not a GitHub registry, so crater cannot send packages to it. " +
-				$"Use a registry like {Fmt.Cmd("\"registry\": \"https://github.com/Owner/crater-registry\"")} in {Fmt.File(Manifest.FileName)}.");
+				$"Use a registry like {Fmt.Cmd("\"registry\": \"https://github.com/Owner/crater-registry\"")} in {Fmt.File(manifest.File)}.");
 		}
 
 		string id = Fmt.Pkg($"{manifest.Name}@{release.Version}");
@@ -238,6 +240,11 @@ public static class PublishCommands
 
 	static void DescribeEntry(Project project)
 	{
+		if (project.Manifest.IsSkid)
+		{
+			return;
+		}
+
 		string root = Packer.Root(project);
 		string rojoProject = Path.Combine(root, PackageEntry.RojoProject);
 

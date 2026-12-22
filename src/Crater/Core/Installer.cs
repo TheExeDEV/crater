@@ -27,7 +27,12 @@ public sealed class Installer(Project project, Prompter prompt, bool locked = fa
 		{
 			Layout.IgnoreRelative(project, PackageLayout.ProjectRelativeFolders(project.Manifest));
 			InstallSummary.Print(oldLock, oldLock, watch.Elapsed);
-			AfterInstall(project, prompt);
+
+			if (!project.Manifest.IsSkid)
+			{
+				AfterInstall(project, prompt);
+			}
+
 			return;
 		}
 
@@ -58,12 +63,15 @@ public sealed class Installer(Project project, Prompter prompt, bool locked = fa
 		if (locked && (!File.Exists(project.LockPath) || lockDiffers))
 		{
 			throw new CraterException(
-				$"{Fmt.File(LockFile.FileName)} does not match {Fmt.File(Manifest.FileName)}. Run {Fmt.Cmd("crater install")} and commit {Fmt.File(LockFile.FileName)}.");
+				$"{Fmt.File(LockFile.FileName)} does not match {Fmt.File(project.Manifest.File)}. Run {Fmt.Cmd("crater install")} and commit {Fmt.File(LockFile.FileName)}.");
 		}
 
 		FolderBuilder builder = new(project, prompt);
-		List<ResolvedGraph> stale = everything.Where(graph => !builder.IsUpToDate(graph, oldLock)).ToList();
-		Dictionary<ResolvedPackage, byte[]> archives = await DownloadAsync(stale.SelectMany(builder.PackagesToExtract).ToList());
+		SkidFolder skidFolder = new(project, prompt);
+		ResolvedGraph skid = graphs[Realm.Skid];
+		List<ResolvedGraph> stale = everything.Where(graph => graph != skid && !builder.IsUpToDate(graph, oldLock)).ToList();
+		List<ResolvedPackage> sources = skidFolder.PackagesToCopy(skid);
+		Dictionary<ResolvedPackage, byte[]> archives = await DownloadAsync(stale.SelectMany(builder.PackagesToExtract).Concat(sources).ToList());
 		string staging = StagingPath(project);
 		using IDisposable cleanup = Interrupt.DeleteOnCancel(staging);
 
@@ -79,6 +87,11 @@ public sealed class Installer(Project project, Prompter prompt, bool locked = fa
 			{
 				builder.Build(graph, prepared);
 			}
+
+			if (project.Manifest.IsSkid)
+			{
+				skidFolder.Build(skid, newLock.For(Realm.Skid).ToList(), prepared);
+			}
 		}
 		finally
 		{
@@ -86,6 +99,14 @@ public sealed class Installer(Project project, Prompter prompt, bool locked = fa
 			{
 				Directory.Delete(staging, recursive: true);
 			}
+		}
+
+		if (project.Manifest.IsSkid)
+		{
+			WriteLock(newLock);
+			InstallSummary.Print(oldLock, newLock, watch.Elapsed);
+			await VersionNotices.PrintChangesAsync(oldLock, graphs.Values);
+			return;
 		}
 
 		if (project.Config.OnInstallUpdateLuaurc)
@@ -189,7 +210,15 @@ public sealed class Installer(Project project, Prompter prompt, bool locked = fa
 		{
 			string directory = Path.Combine(staging, (index++).ToString());
 
-			PackageFiles.ExtractPrepared(archive, directory, package.Id, package.ShortName, package.Manifest, quiet: false);
+			if (package.Manifest.IsSkid)
+			{
+				PackageFiles.ExtractSources(archive, directory, package.Id);
+			}
+			else
+			{
+				PackageFiles.ExtractPrepared(archive, directory, package.Id, package.ShortName, package.Manifest, quiet: false);
+			}
+
 			prepared[package] = directory;
 		}
 

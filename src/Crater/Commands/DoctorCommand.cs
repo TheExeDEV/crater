@@ -38,7 +38,7 @@ public static class DoctorCommand
 		try
 		{
 			project = Common.LoadProject();
-			report.Pass($"{Fmt.File(Manifest.FileName)} and {Fmt.File(ProjectConfig.FileName)} are valid");
+			report.Pass($"{Fmt.File(project.Manifest.File)} and {Fmt.File(ProjectConfig.FileName)} are valid");
 		}
 		catch (CraterException exception)
 		{
@@ -55,9 +55,18 @@ public static class DoctorCommand
 		await RunAsync("crater.lock", () => Task.Run(() => CheckLock(project, lockFile, report)), report);
 		await RunAsync("package folders", () => Task.Run(() => CheckFolders(project, lockFile, report)), report);
 		await RunAsync("leftovers", () => Task.Run(() => CheckLeftovers(project, report)), report);
-		await RunAsync(".luaurc", () => Task.Run(() => CheckLuauRc(project, lockFile, report)), report);
-		await RunAsync("VS Code settings", () => Task.Run(() => CheckVsCode(project, report)), report);
-		await RunAsync("Rojo project", () => Task.Run(() => CheckRojo(project, lockFile, report)), report);
+
+		if (project.Manifest.IsSkid)
+		{
+			await RunAsync("SkidLang", () => Task.Run(() => CheckSkid(project, report)), report);
+		}
+		else
+		{
+			await RunAsync(".luaurc", () => Task.Run(() => CheckLuauRc(project, lockFile, report)), report);
+			await RunAsync("VS Code settings", () => Task.Run(() => CheckVsCode(project, report)), report);
+			await RunAsync("Rojo project", () => Task.Run(() => CheckRojo(project, lockFile, report)), report);
+		}
+
 		await RunAsync("workspace", () => Task.Run(() => CheckWorkspace(project, report)), report);
 
 		Out.Info("");
@@ -91,7 +100,7 @@ public static class DoctorCommand
 
 	static async Task CheckRegistryAsync(Project project, List<DependencySpec> specs, Report report)
 	{
-		DependencySpec? sample = specs.FirstOrDefault(spec => spec.Source is null);
+		DependencySpec? sample = specs.FirstOrDefault(spec => spec.Source is null && project.Workspace?.MemberDirectory(spec.FullName) is null);
 
 		if (sample is null)
 		{
@@ -102,7 +111,7 @@ public static class DoctorCommand
 
 		if (registry is null)
 		{
-			report.Fail($"Dependencies need a registry, but none is configured. Set {Fmt.Val("registry")} in {Fmt.File(Manifest.FileName)}.");
+			report.Fail($"Dependencies need a registry, but none is configured. Set {Fmt.Val("registry")} in {Fmt.File(project.Manifest.File)}.");
 			return;
 		}
 
@@ -203,19 +212,19 @@ public static class DoctorCommand
 
 			foreach (LockedPackage package in locked.Values.Where(package => package.Direct && !declared.Contains(package.Name)))
 			{
-				report.Warn($"{Fmt.Pkg(package.Name)} ({realm.Key()}) is locked but no longer in {Fmt.File(Manifest.FileName)}. Run {Fmt.Cmd("crater install")}.");
+				report.Warn($"{Fmt.Pkg(package.Name)} ({realm.Key()}) is locked but no longer in {Fmt.File(project.Manifest.File)}. Run {Fmt.Cmd("crater install")}.");
 				problems++;
 			}
 		}
 
 		if (problems == 0)
 		{
-			report.Pass($"{Fmt.File(LockFile.FileName)} matches {Fmt.File(Manifest.FileName)}");
+			report.Pass($"{Fmt.File(LockFile.FileName)} matches {Fmt.File(project.Manifest.File)}");
 		}
 	}
 
 	static Realm RelativeRealm(Project project) =>
-		Realms.All.FirstOrDefault(realm => !string.IsNullOrWhiteSpace(project.Config.TryFolderFor(realm)), Realm.Client);
+		Realms.Luau.FirstOrDefault(realm => !string.IsNullOrWhiteSpace(project.Config.TryFolderFor(realm)), Realm.Client);
 
 	static void CheckFolders(Project project, LockFile lockFile, Report report)
 	{
@@ -261,7 +270,7 @@ public static class DoctorCommand
 					missing.Add(package.Id);
 				}
 
-				if (!package.Direct || (relative.Contains(package.Name) && !regular.Contains(package.Name)))
+				if (!package.Direct || realm == Realm.Skid || (relative.Contains(package.Name) && !regular.Contains(package.Name)))
 				{
 					continue;
 				}
@@ -283,6 +292,25 @@ public static class DoctorCommand
 			{
 				report.Fail($"{Fmt.File(folderName + "/")} is missing {string.Join(", ", missing.Take(5))}. Run {Fmt.Cmd("crater install")}.");
 			}
+		}
+	}
+
+	static void CheckSkid(Project project, Report report)
+	{
+		List<string> unknown = CraterFile.UnknownKeys(File.ReadAllText(project.ManifestPath), project.ManifestPath);
+
+		if (unknown.Count > 0)
+		{
+			report.Warn($"{Fmt.File(project.Manifest.File)} has settings crater does not know: {string.Join(", ", unknown.Select(key => Fmt.Val(key)))}");
+		}
+
+		if (Shell.FindOnPath(BuildCommand.Compiler) is not null)
+		{
+			report.Pass($"{Fmt.Cmd(BuildCommand.Compiler)} is installed");
+		}
+		else
+		{
+			report.Fail($"{Fmt.Cmd(BuildCommand.Compiler)} is not on PATH. {BuildCommand.InstallHint}");
 		}
 	}
 
@@ -341,7 +369,7 @@ public static class DoctorCommand
 		}
 		else
 		{
-			report.Fail($"Local dependencies point to folders that do not exist: {string.Join(", ", missing)}. Fix the path in {Fmt.File(Manifest.FileName)}.");
+			report.Fail($"Local dependencies point to folders that do not exist: {string.Join(", ", missing)}. Fix the path in {Fmt.File(project.Manifest.File)}.");
 		}
 	}
 

@@ -13,6 +13,11 @@ public static class ApiCheck
 
 	public static async Task RunAsync(IRegistry registry, Manifest manifest, byte[] archive, bool allowBreaking)
 	{
+		if (manifest.IsSkid)
+		{
+			return;
+		}
+
 		SemVer next = SemVer.Parse(manifest.Version);
 		RegistryIndex? index;
 

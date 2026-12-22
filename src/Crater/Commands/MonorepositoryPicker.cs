@@ -38,7 +38,7 @@ public static class MonorepositoryPicker
 		Out.Info($"{Fmt.Pkg($"{spec.FullName}@{release.Version}")} is a monorepository of {Fmt.Plural(elements.Count, "package", "packages")}.");
 
 		List<Element> chosen = interactive ? PickElements(elements, Select.Ask) : elements;
-		bool asPackageSays = flagRealm is null && (!interactive || AskAsPackageSays(defaultRealm, out defaultRealm));
+		bool asPackageSays = flagRealm is null && defaultRealm != Realm.Skid && (!interactive || AskAsPackageSays(defaultRealm, out defaultRealm));
 		List<Choice> choices = [];
 
 		foreach (Element element in chosen)

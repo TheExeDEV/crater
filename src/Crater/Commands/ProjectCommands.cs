@@ -10,7 +10,10 @@ namespace Crater.Commands;
 
 public static partial class ProjectCommands
 {
-	static readonly string[] ProjectTemplates = ["game", "library", "plugin"];
+	const string SkidTemplate = SkidOptions.Language;
+	const string DefaultRegistry = "crater";
+
+	static readonly string[] ProjectTemplates = ["game", "library", "plugin", SkidTemplate];
 
 	public static void Init(Args args)
 	{
@@ -22,7 +25,18 @@ public static partial class ProjectCommands
 
 		if (template is not null && !ProjectTemplates.Contains(template))
 		{
-			throw new CraterException($"Unknown template {Fmt.Val(template)}. Use {Fmt.Val("game")}, {Fmt.Val("library")} or {Fmt.Val("plugin")}.");
+			throw new CraterException($"Unknown template {Fmt.Val(template)}. Use one of {string.Join(", ", ProjectTemplates.Select(known => Fmt.Val(known)))}.");
+		}
+
+		if (template == SkidTemplate)
+		{
+			InitSkid(args, directory, name);
+			return;
+		}
+
+		if (CraterFile.FindIn(directory) is [string skid, ..])
+		{
+			throw new CraterException($"{Fmt.File(Path.GetFileName(skid))} is already here, this folder is a SkidLang project.");
 		}
 
 		if (File.Exists(manifestPath))
@@ -31,7 +45,7 @@ public static partial class ProjectCommands
 		}
 		else
 		{
-			string registry = args.Value("registry") ?? "crater";
+			string registry = args.Value("registry") ?? DefaultRegistry;
 			JsonObject manifest = ManifestTemplate(name, registry);
 
 			if (template is "game" or "plugin")
@@ -73,6 +87,27 @@ public static partial class ProjectCommands
 			Templates.WriteTo($"init/{template}", directory, values, overwrite: false);
 			Out.Ok($"Created a {template} project");
 		}
+	}
+
+	static void InitSkid(Args args, string directory, string name)
+	{
+		if (Manifest.FindIn(directory) is [string existing, ..])
+		{
+			throw new CraterException($"{Fmt.File(Path.GetFileName(existing))} is already here. Create the SkidLang project in another folder.");
+		}
+
+		string[] parts = name.Split('/');
+		string layout = args.Has("crates") ? "crates" : "project";
+		Dictionary<string, string> values = new()
+		{
+			["NAME"] = name,
+			["SCOPE"] = parts[0],
+			["SHORT_NAME"] = parts[1],
+			["REGISTRY"] = args.Value("registry") ?? DefaultRegistry,
+		};
+
+		Templates.WriteTo($"{SkidTemplate}/{layout}", directory, values, overwrite: false);
+		Out.Ok($"Created a SkidLang project. Build it with {Fmt.Cmd("crater build")}");
 	}
 
 	public static string ShortRegistry(string location)
@@ -192,11 +227,19 @@ public static partial class ProjectCommands
 
 		if (!SemVer.TryParse(current, out SemVer version))
 		{
-			throw new CraterException($"Bad {Fmt.Val("version")} in {Fmt.File(Manifest.FileName)}: {SemVer.Explain(current)}.");
+			throw new CraterException($"Bad {Fmt.Val("version")} in {Fmt.File(project.Manifest.File)}: {SemVer.Explain(current)}.");
 		}
 
 		string next = version.Next(part).ToString();
 		string text = File.ReadAllText(project.ManifestPath);
+
+		if (project.Manifest.IsSkid)
+		{
+			File.WriteAllText(project.ManifestPath, CraterFile.SetValue(text, CraterFile.PackageTable, CraterFile.VersionKey, next));
+			Out.Ok($"{Fmt.Pkg(project.Manifest.Name)} {Fmt.Val(current)} → {Fmt.Val(next)}");
+			return;
+		}
+
 		Match field = VersionField().Match(text);
 
 		if (!field.Success)
@@ -220,7 +263,7 @@ public static partial class ProjectCommands
 		{
 			if (scripts.Count == 0)
 			{
-				Out.Info($"No scripts in {Fmt.File(Manifest.FileName)}. Add them under {Fmt.Val("\"scripts\"")}.");
+				Out.Info($"No scripts in {Fmt.File(project.Manifest.File)}. Add them under {Fmt.Val(project.Manifest.IsSkid ? "scripts" : "\"scripts\"")}.");
 				return 0;
 			}
 
@@ -238,11 +281,15 @@ public static partial class ProjectCommands
 
 		if (!scripts.TryGetValue(scriptName, out string? script))
 		{
-			throw new CraterException($"Script {Fmt.Cmd(scriptName)} not found in {Fmt.File(Manifest.FileName)}.");
+			throw new CraterException($"Script {Fmt.Cmd(scriptName)} not found in {Fmt.File(project.Manifest.File)}.");
 		}
 
-		IEnumerable<string> extra = args.Positional.Skip(1).Concat(args.Passthrough).Select(Quote);
-		string commandLine = string.Join(' ', new[] { script }.Concat(extra));
+		return RunScript(project, script, args.Positional.Skip(1).Concat(args.Passthrough));
+	}
+
+	public static int RunScript(Project project, string script, IEnumerable<string> arguments)
+	{
+		string commandLine = string.Join(' ', arguments.Select(Quote).Prepend(script));
 
 		Out.Step(Fmt.Cmd(commandLine));
 

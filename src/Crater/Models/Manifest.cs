@@ -9,6 +9,8 @@ public sealed partial class Manifest : IJsonOnDeserialized
 {
 	public const string FileName = "crater.json";
 
+	[JsonIgnore] public string File { get; private set; } = FileName;
+
 	[JsonPropertyName("name")] public string Name { get; set; } = "";
 	[JsonPropertyName("authors")] public List<string> Authors { get; set; } = [];
 	[JsonPropertyName("description")] public string Description { get; set; } = "";
@@ -105,6 +107,11 @@ public sealed partial class Manifest : IJsonOnDeserialized
 	[JsonPropertyName("import_client")] public List<string> ImportClient { get; set; } = [];
 	[JsonPropertyName("import_server")] public List<string> ImportServer { get; set; } = [];
 	[JsonPropertyName("import_develop")] public List<string> ImportDevelop { get; set; } = [];
+	[JsonPropertyName("import_skid")] public List<string>? ImportSkid { get; set; }
+	[JsonPropertyName("skid")] public SkidOptions? Skid { get; set; }
+
+	[JsonIgnore] public bool IsSkid => Skid is not null;
+
 	[JsonPropertyName("import_relative")] public List<string> ImportRelative { get; set; } = [];
 	[JsonPropertyName("relative")] public string Relative { get; set; } = "";
 
@@ -117,7 +124,7 @@ public sealed partial class Manifest : IJsonOnDeserialized
 
 	public List<string> VendorFor(Realm realm) => VendorPackages?.For(realm) ?? [];
 
-	[JsonIgnore] public bool HasVendored => Realms.All.Any(realm => VendorFor(realm).Count > 0);
+	[JsonIgnore] public bool HasVendored => Realms.Luau.Any(realm => VendorFor(realm).Count > 0);
 
 	[JsonIgnore] public bool PacksVendored => PackedVendorRealms.Any(realm => VendorFor(realm).Count > 0);
 
@@ -172,6 +179,7 @@ public sealed partial class Manifest : IJsonOnDeserialized
 	{
 		Realm.Client => ImportClient,
 		Realm.Server => ImportServer,
+		Realm.Skid => ImportSkid ?? [],
 		_ => ImportDevelop,
 	};
 
@@ -179,6 +187,7 @@ public sealed partial class Manifest : IJsonOnDeserialized
 	{
 		Realm.Client => ImportClient,
 		Realm.Server => ImportServer,
+		Realm.Skid => ImportSkid ?? [],
 		_ => ImportClient.Concat(ImportServer),
 	};
 
@@ -187,6 +196,11 @@ public sealed partial class Manifest : IJsonOnDeserialized
 		foreach (string raw in TransitiveDepsFor(realm))
 		{
 			yield return (raw, false);
+		}
+
+		if (realm == Realm.Skid)
+		{
+			yield break;
 		}
 
 		foreach (string raw in ImportRelative)
@@ -201,19 +215,19 @@ public sealed partial class Manifest : IJsonOnDeserialized
 		{
 			foreach (string raw in DepsFor(realm))
 			{
-				yield return DependencySpec.Parse(raw, $"{realm.ManifestField()} in {FileName}");
+				yield return DependencySpec.Parse(raw, $"{realm.FieldLabel()} in {File}");
 			}
 		}
 
 		foreach (string raw in ImportRelative)
 		{
-			yield return DependencySpec.Parse(raw, $"import_relative in {FileName}");
+			yield return DependencySpec.Parse(raw, $"import_relative in {File}");
 		}
 	}
 
 	public IEnumerable<(Realm Realm, DependencySpec Spec)> AllVendored()
 	{
-		foreach (Realm realm in Realms.All)
+		foreach (Realm realm in Realms.Luau)
 		{
 			foreach (string raw in VendorFor(realm))
 			{
@@ -273,7 +287,7 @@ public sealed partial class Manifest : IJsonOnDeserialized
 	public List<DependencySpec> ParseOverrides()
 	{
 		List<DependencySpec> overrides = (Overrides ?? [])
-			.Select(raw => DependencySpec.Parse(raw, $"overrides in {FileName}"))
+			.Select(raw => DependencySpec.Parse(raw, $"overrides in {File}"))
 			.ToList();
 
 		DependencySpec? aliased = overrides.FirstOrDefault(spec => spec.Alias is not null);
@@ -286,14 +300,48 @@ public sealed partial class Manifest : IJsonOnDeserialized
 		return overrides;
 	}
 
+	public static bool IsFileName(string name)
+	{
+		return name.Equals(FileName, StringComparison.OrdinalIgnoreCase) || CraterFile.IsName(name);
+	}
+
+	public static List<string> FindIn(string directory)
+	{
+		string json = Path.Combine(directory, FileName);
+
+		return System.IO.File.Exists(json) ? [json, .. CraterFile.FindIn(directory)] : CraterFile.FindIn(directory);
+	}
+
+	public static string PathIn(string directory)
+	{
+		List<string> found = FindIn(directory);
+
+		return found.Count switch
+		{
+			0 => Path.Combine(directory, FileName),
+			1 => found[0],
+			_ => throw new CraterException($"{Fmt.File(directory)} has several project files: {string.Join(", ", found.Select(path => Fmt.File(Path.GetFileName(path))))}. Keep one."),
+		};
+	}
+
 	public static Manifest Load(string path)
 	{
-		if (!File.Exists(path))
+		if (!System.IO.File.Exists(path))
 		{
 			throw new CraterException($"{Fmt.File(path)} not found. Run {Fmt.Cmd("crater init")} to create it.");
 		}
 
-		return Json.ReadFile<Manifest>(path);
+		return Parse(System.IO.File.ReadAllText(path), path);
+	}
+
+	public static Manifest Parse(string text, string path)
+	{
+		string name = Path.GetFileName(path);
+		Manifest manifest = CraterFile.IsName(name) ? CraterFile.Parse(text, path) : Json.Parse<Manifest>(text, path);
+
+		manifest.File = name;
+
+		return manifest;
 	}
 
 	public void ValidateCommon()
@@ -310,13 +358,13 @@ public sealed partial class Manifest : IJsonOnDeserialized
 		}
 
 		List<DependencySpec> relative = ImportRelative
-			.Select(raw => DependencySpec.Parse(raw, $"import_relative in {FileName}"))
+			.Select(raw => DependencySpec.Parse(raw, $"import_relative in {File}"))
 			.ToList();
 
 		foreach (Realm realm in Realms.All)
 		{
 			HashSet<string> regular = DepsFor(realm)
-				.Select(raw => DependencySpec.Parse(raw, $"{realm.ManifestField()} in {FileName}").LinkName)
+				.Select(raw => DependencySpec.Parse(raw, $"{realm.FieldLabel()} in {File}").LinkName)
 				.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
 			DependencySpec? duplicate = relative.FirstOrDefault(spec => regular.Contains(spec.LinkName));
@@ -330,6 +378,7 @@ public sealed partial class Manifest : IJsonOnDeserialized
 		}
 
 		ParseOverrides();
+		Skid?.Validate();
 		ValidateVendor();
 		ValidateDefinitionNames();
 
@@ -394,7 +443,7 @@ public sealed partial class Manifest : IJsonOnDeserialized
 
 		if (!SemVer.TryParse(Version, out _))
 		{
-			throw new CraterException($"Bad {Fmt.Val("version")} in {Fmt.File(FileName)}: {SemVer.Explain(Version)}.");
+			throw new CraterException($"Bad {Fmt.Val("version")} in {Fmt.File(File)}: {SemVer.Explain(Version)}.");
 		}
 
 		ValidateCommon();

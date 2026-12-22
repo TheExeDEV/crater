@@ -13,6 +13,8 @@ public sealed class ProjectConfig
 	[JsonPropertyName("import_server_path")] public string ImportServerPath { get; set; } = "";
 	[JsonPropertyName("import_develop_path")] public string ImportDevelopPath { get; set; } = "";
 
+	[JsonIgnore] public string? SkidPackages { get; set; }
+
 	[JsonPropertyName("import_client_alias")] public string ImportClientAlias { get; set; } = "";
 	[JsonPropertyName("import_server_alias")] public string ImportServerAlias { get; set; } = "";
 	[JsonPropertyName("import_develop_alias")] public string ImportDevelopAlias { get; set; } = "";
@@ -72,7 +74,7 @@ public sealed class ProjectConfig
 		return LastSegmentUnless(configured, VendorFolder(realm));
 	}
 
-	public IEnumerable<(Realm Realm, string Folder)> VendorFolders() => Realms.All.Select(realm => (realm, VendorFolder(realm)));
+	public IEnumerable<(Realm Realm, string Folder)> VendorFolders() => Realms.Luau.Select(realm => (realm, VendorFolder(realm)));
 
 	public IEnumerable<(Realm Realm, string Folder, string Alias, bool Vendor)> AliasedFolders()
 	{
@@ -108,7 +110,7 @@ public sealed class ProjectConfig
 
 	public static void Normalize(JsonObject settings)
 	{
-		foreach (Realm realm in Realms.All)
+		foreach (Realm realm in Realms.Luau)
 		{
 			string key = realm.Key();
 			JsonNode? node = settings[key] ?? (realm == Realm.Develop ? settings["dev"] : null);
@@ -162,7 +164,7 @@ public sealed class ProjectConfig
 
 		if (vendor is JsonValue value && value.TryGetValue(out string? root))
 		{
-			foreach (Realm realm in Realms.All)
+			foreach (Realm realm in Realms.Luau)
 			{
 				settings[$"vendor_{realm.Key()}_path"] = $"{root.Trim().TrimEnd('/', '\\')}/{realm.Key()}";
 			}
@@ -175,7 +177,7 @@ public sealed class ProjectConfig
 			return;
 		}
 
-		foreach (Realm realm in Realms.All)
+		foreach (Realm realm in Realms.Luau)
 		{
 			string key = realm.Key();
 
@@ -236,6 +238,11 @@ public sealed class ProjectConfig
 
 	public string? TryFolderFor(Realm realm)
 	{
+		if (realm == Realm.Skid)
+		{
+			return SkidPackages;
+		}
+
 		string folder = realm switch
 		{
 			Realm.Client => ImportClientPath,
@@ -262,7 +269,7 @@ public sealed class ProjectConfig
 
 	public IEnumerable<(Realm Realm, string Folder)> ConfiguredFolders()
 	{
-		foreach (Realm realm in Realms.All)
+		foreach (Realm realm in Realms.Luau)
 		{
 			string? folder = TryFolderFor(realm);
 

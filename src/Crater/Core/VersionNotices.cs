@@ -30,7 +30,7 @@ public static class VersionNotices
 
 		if (newer.Count > 0)
 		{
-			Out.Info($"Newer versions exist outside the requirement in {Fmt.File(Manifest.FileName)}: {string.Join(", ", newer)}");
+			Out.Info($"Newer versions exist outside the requirement in {Fmt.File(project.Manifest.File)}: {string.Join(", ", newer)}");
 			Out.Dim($"  {Fmt.Cmd("crater update -i")} can move to them. To keep a version on purpose, pin it with {Fmt.Val("=")}, for example {Fmt.Val("scope/name=1.2.3")}.");
 		}
 	}

@@ -64,7 +64,7 @@ public static class BisectCommand
 		if (args.Value("script") is string script)
 		{
 			return project.Manifest.Scripts?.GetValueOrDefault(script)
-				?? throw new CraterException($"Script {Fmt.Cmd(script)} not found in {Fmt.File(Manifest.FileName)}.");
+				?? throw new CraterException($"Script {Fmt.Cmd(script)} not found in {Fmt.File(project.Manifest.File)}.");
 		}
 
 		if (args.Passthrough.Count > 0)
@@ -73,7 +73,7 @@ public static class BisectCommand
 		}
 
 		throw new CraterException(
-			$"Give the test that tells good from bad: {Fmt.Cmd("--script test")} runs a script from {Fmt.File(Manifest.FileName)}, " +
+			$"Give the test that tells good from bad: {Fmt.Cmd("--script test")} runs a script from {Fmt.File(project.Manifest.File)}, " +
 			$"or put a command after {Fmt.Cmd("--")}. It must exit with 0 when everything works.");
 	}
 
@@ -144,7 +144,7 @@ public static class BisectCommand
 			}
 
 			Out.Dim($"  What changed: {Fmt.Cmd($"crater changelog {found.Name}")}");
-			Out.Dim($"  Stay on the old version for now: {Fmt.Val($"\"overrides\": [\"{found.Name}@={found.Good.Split(", ")[0]}\"]")} in {Fmt.File(Manifest.FileName)}");
+			Out.Dim($"  Stay on the old version for now: {Fmt.Val(Override(found.Name, found.Good.Split(", ")[0]))} in {Fmt.File(project.Manifest.File)}");
 			WarnStuck();
 
 			return 0;
@@ -177,11 +177,18 @@ public static class BisectCommand
 			}
 		}
 
+		string Override(string name, string version)
+		{
+			return project.Manifest.IsSkid
+				? $"{CraterFile.OverridesTable}.\"{name}\" = \"={version}\""
+				: $"\"overrides\": [\"{name}@={version}\"]";
+		}
+
 		void WarnStuck()
 		{
 			if (stuck.Count > 0)
 			{
-				Out.Warn($"{string.Join(", ", stuck.Order(StringComparer.Ordinal).Select(name => Fmt.Pkg(name)))} could not go back to the old version, {Fmt.File(Manifest.FileName)} no longer allows it. The answer may be less exact.");
+				Out.Warn($"{string.Join(", ", stuck.Order(StringComparer.Ordinal).Select(name => Fmt.Pkg(name)))} could not go back to the old version, {Fmt.File(project.Manifest.File)} no longer allows it. The answer may be less exact.");
 			}
 		}
 

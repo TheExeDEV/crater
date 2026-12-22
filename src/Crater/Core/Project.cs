@@ -11,14 +11,14 @@ public sealed class Project
 	public required ProjectConfig Config { get; init; }
 	public Workspace? Workspace { get; init; }
 
-	public string ManifestPath => Path.Combine(Directory, Manifest.FileName);
+	public string ManifestPath => Path.Combine(Directory, Manifest.File);
 	public string LockPath => Path.Combine(Directory, LockFile.FileName);
 
 	public static Project Load(string startDirectory)
 	{
 		DirectoryInfo? current = new(startDirectory);
 
-		while (current is not null && !File.Exists(Path.Combine(current.FullName, Manifest.FileName)))
+		while (current is not null && Manifest.FindIn(current.FullName).Count == 0)
 		{
 			current = current.Parent;
 		}
@@ -36,16 +36,22 @@ public sealed class Project
 	public static Project LoadExact(string directory)
 	{
 		string fullPath = Path.GetFullPath(directory);
-		Manifest manifest = Manifest.Load(Path.Combine(fullPath, Manifest.FileName));
+		Manifest manifest = Manifest.Load(Manifest.PathIn(fullPath));
+		ProjectConfig config = ProjectConfig.Load(fullPath);
 
 		manifest.ValidateCommon();
-		CraterDeclare.Ensure(fullPath, quiet: false);
+		config.SkidPackages = manifest.Skid?.PackagesFolder;
+
+		if (!manifest.IsSkid)
+		{
+			CraterDeclare.Ensure(fullPath, quiet: false);
+		}
 
 		return new Project
 		{
 			Directory = fullPath,
 			Manifest = manifest,
-			Config = ProjectConfig.Load(fullPath),
+			Config = config,
 			Workspace = Workspace.Find(fullPath, manifest),
 		};
 	}
@@ -90,8 +96,8 @@ public sealed class Project
 		if (registry is null)
 		{
 			throw new CraterException(
-				$"No registry configured. Set {Fmt.Val("registry")} in {Fmt.File(Manifest.FileName)}, " +
-				$"for example {Fmt.Cmd("\"registry\": \"https://github.com/Owner/crater-registry\"")}.");
+				$"No registry configured. Set {Fmt.Val("registry")} in {Fmt.File(Manifest.File)}, " +
+				$"for example {Fmt.Cmd(Manifest.IsSkid ? "registry = \"crater\"" : "\"registry\": \"https://github.com/Owner/crater-registry\"")}.");
 		}
 
 		return registry;

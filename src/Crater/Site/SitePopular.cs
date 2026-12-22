@@ -22,6 +22,7 @@ public sealed class PopularEntry
 	[JsonPropertyName("likes")] public long? Likes { get; set; }
 	[JsonPropertyName("updated_at")] public DateTimeOffset? UpdatedAt { get; set; }
 	[JsonPropertyName("icon")] public string? Icon { get; set; }
+	[JsonPropertyName("language")] public string? Language { get; set; }
 	[JsonIgnore] public JsonObject? Detail { get; set; }
 }
 
@@ -58,7 +59,7 @@ public static partial class SitePopular
 				continue;
 			}
 
-			foreach (string raw in manifest.ImportClient.Concat(manifest.ImportServer).Distinct())
+			foreach (string raw in manifest.ImportClient.Concat(manifest.ImportServer).Concat(manifest.DepsFor(Realm.Skid)).Distinct())
 			{
 				DependencySpec spec;
 
@@ -103,6 +104,7 @@ public static partial class SitePopular
 				Dependents = dependents[entry.Name].Count,
 				UpdatedAt = entry.UpdatedAt,
 				Icon = entry.Icon,
+				Language = entry.Language,
 			});
 
 		List<PopularEntry> external = ExternalAsync().GetAwaiter().GetResult();

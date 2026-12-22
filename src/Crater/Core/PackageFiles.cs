@@ -34,7 +34,7 @@ public static class PackageFiles
 
 		bool fromPesde = File.Exists(Path.Combine(content, "pesde.toml"));
 
-		RemovePrograms(content, manifest, id);
+		RemovePrograms(content, id);
 		Prepare(id, content, folderName, manifest, quiet);
 
 		if (fromPesde)
@@ -43,7 +43,13 @@ public static class PackageFiles
 		}
 	}
 
-	static void RemovePrograms(string content, Manifest manifest, string id)
+	public static void ExtractSources(byte[] archive, string content, string id)
+	{
+		Packer.Extract(archive, content, id);
+		RemovePrograms(content, id);
+	}
+
+	static void RemovePrograms(string content, string id)
 	{
 		Manifest own = ManifestIn(content);
 		List<Packer.Pattern> allowed = own.AllowedFiles.Select(Packer.Pattern.Create).ToList();
@@ -354,11 +360,9 @@ public static class PackageFiles
 
 	public static Manifest ManifestIn(string content)
 	{
-		string path = Path.Combine(content, Manifest.FileName);
-
 		try
 		{
-			return File.Exists(path) ? Json.ReadFile<Manifest>(path) : new Manifest();
+			return Manifest.FindIn(content) is [string path] ? Manifest.Load(path) : new Manifest();
 		}
 		catch (CraterException)
 		{

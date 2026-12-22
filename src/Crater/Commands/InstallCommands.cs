@@ -55,7 +55,8 @@ public static class InstallCommands
 
 		Project project = Common.LoadProject();
 		Prompter prompt = Common.PrompterFor(project, args);
-		Realm realm = Common.RealmFlag(args) ?? DefaultRealm(project);
+		Realm? flag = Common.RealmFlag(args, project);
+		Realm realm = flag ?? DefaultRealm(project);
 		bool interactive = Terminal.CanPrompt && !args.Has("y", "yes");
 		bool relative = args.Has("relative");
 		List<DependencySpec> specs = [];
@@ -84,12 +85,17 @@ public static class InstallCommands
 				continue;
 			}
 
-			List<MonorepositoryPicker.Choice>? expanded = await MonorepositoryPicker.ExpandAsync(project, spec, Common.RealmFlag(args), realm, interactive);
+			List<MonorepositoryPicker.Choice>? expanded = await MonorepositoryPicker.ExpandAsync(project, spec, flag, realm, interactive);
 
 			choices.AddRange(expanded ?? [new MonorepositoryPicker.Choice(spec, realm)]);
 		}
 
-		JsonObject manifest = Json.ReadObject(project.ManifestPath);
+		if (project.Manifest.IsSkid)
+		{
+			choices = choices.Select(choice => choice with { Spec = CraterFile.WithImportName(choice.Spec) }).ToList();
+		}
+
+		JsonObject manifest = ManifestEditor.Read(project);
 
 		if (relative && args.Value("relative") is string folder)
 		{
@@ -109,9 +115,9 @@ public static class InstallCommands
 			? $"{string.Join(", ", choices.Select(choice => Fmt.Pkg(choice.Spec)))} to {Fmt.Val("import_relative")}"
 			: string.Join(", ", choices
 				.GroupBy(choice => choice.Realm)
-				.Select(group => $"{string.Join(", ", group.Select(choice => Fmt.Pkg(choice.Spec)))} to {Fmt.Val(group.Key.ManifestField())}"));
+				.Select(group => $"{string.Join(", ", group.Select(choice => Fmt.Pkg(choice.Spec)))} to {Fmt.Val(group.Key.FieldLabel())}"));
 
-		if (!prompt.Confirm($"Add {names} in {Fmt.File(Manifest.FileName)}"))
+		if (!prompt.Confirm($"Add {names} in {Fmt.File(project.Manifest.File)}"))
 		{
 			throw new CraterException("Cancelled.");
 		}
@@ -130,12 +136,12 @@ public static class InstallCommands
 
 		Project project = Common.LoadProject();
 		Prompter prompt = Common.PrompterFor(project, args);
-		Realm? only = Common.RealmFlag(args);
+		Realm? only = Common.RealmFlag(args, project);
 
 		List<DependencySpec> declared = project.Manifest.AllDependencies().ToList();
 		List<string> names = args.Positional.Select(name => ByShortName(declared, name.Trim())).ToList();
 		string shown = string.Join(", ", names.Select(name => Fmt.Pkg(name)));
-		JsonObject manifest = Json.ReadObject(project.ManifestPath);
+		JsonObject manifest = ManifestEditor.Read(project);
 		int removed = 0;
 
 		IEnumerable<string> fields = args.Has("relative")
@@ -160,10 +166,10 @@ public static class InstallCommands
 
 		if (removed == 0)
 		{
-			throw new CraterException($"{shown} not found in {Fmt.File(Manifest.FileName)}.");
+			throw new CraterException($"{shown} not found in {Fmt.File(project.Manifest.File)}.");
 		}
 
-		if (!prompt.Confirm($"Remove {shown} from {Fmt.File(Manifest.FileName)}"))
+		if (!prompt.Confirm($"Remove {shown} from {Fmt.File(project.Manifest.File)}"))
 		{
 			throw new CraterException("Cancelled.");
 		}
@@ -189,7 +195,7 @@ public static class InstallCommands
 
 			if (!argument.Contains('/') && !allowUnknown)
 			{
-				throw new CraterException($"{Fmt.Pkg(argument)} is not a dependency name or alias in {Fmt.File(Manifest.FileName)}.");
+				throw new CraterException($"{Fmt.Pkg(argument)} is not a dependency name or alias in {Fmt.File(project.Manifest.File)}.");
 			}
 
 			names.Add(argument.ToLowerInvariant());
@@ -221,6 +227,11 @@ public static class InstallCommands
 
 	static Realm DefaultRealm(Project project)
 	{
+		if (project.Manifest.IsSkid)
+		{
+			return Realm.Skid;
+		}
+
 		return project.Manifest.ImportTo == "server" ? Realm.Server : Realm.Client;
 	}
 }

@@ -1,0 +1,6 @@
+import core.Greeting
+
+fn main()
+{
+	print(make_greeting("{{SHORT_NAME}}"))
+}

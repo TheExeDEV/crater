@@ -8,6 +8,7 @@ namespace Crater.Core;
 public sealed class ResolveRequest
 {
 	public required Realm Realm { get; init; }
+	public string RootOwner { get; init; } = Manifest.FileName;
 	public required IReadOnlyList<DependencySpec> Roots { get; init; }
 	/// <summary>Dependencies of the project itself from <c>import_relative</c>.</summary>
 	public IReadOnlyList<DependencySpec> RelativeRoots { get; init; } = [];
@@ -24,7 +25,6 @@ public sealed class ResolveRequest
 
 public sealed class Resolver
 {
-	const string RootOwner = "crater.json";
 	const string OverrideOwner = "overrides";
 	const int MaxSteps = 20_000;
 
@@ -36,11 +36,11 @@ public sealed class Resolver
 
 		List<DependencySpec> roots = request.Roots.Concat(request.RelativeRoots).ToList();
 
-		CheckLinkNames(roots, RootOwner, null);
+		CheckLinkNames(roots, request.RootOwner, null);
 
 		foreach (DependencySpec spec in roots)
 		{
-			session.AddConstraint(spec, RootOwner, request.DefaultRegistry);
+			session.AddConstraint(spec, request.RootOwner, request.DefaultRegistry);
 		}
 
 		int steps = 0;
@@ -216,7 +216,7 @@ public sealed class Resolver
 
 			throw new CraterException(
 				$"{Fmt.Pkg(name)} (required by {owners}) needs a registry, but none is configured. " +
-				$"Set {Fmt.Val("registry")} in {Fmt.File(Manifest.FileName)}.");
+				$"Set {Fmt.Val("registry")} in {Fmt.File(request.RootOwner)}.");
 		}
 
 		IRegistry? DependencyRegistry(Manifest manifest, IRegistry packageRegistry)
@@ -259,8 +259,11 @@ public sealed class Resolver
 			{
 				string lead = fixes.Count > 0 ? "Or, to force one version for every package" : "To use one version for every package";
 
-				message += $"\n  {lead}, add {Fmt.Cmd($"\"overrides\": [\"{name}^{latest.Version}\"]")} " +
-					$"to {Fmt.File(Manifest.FileName)}.";
+				string entry = request.Realm == Realm.Skid
+					? $"\"{name}\" = \"^{latest.Version}\""
+					: $"\"overrides\": [\"{name}^{latest.Version}\"]";
+
+				message += $"\n  {lead}, add {Fmt.Cmd(entry)} to {(request.Realm == Realm.Skid ? $"{Fmt.Val(CraterFile.OverridesTable)} in " : "")}{Fmt.File(request.RootOwner)}.";
 			}
 
 			return new CraterException(message);
@@ -301,9 +304,9 @@ public sealed class Resolver
 				return null;
 			}
 
-			if (constraint.From == RootOwner)
+			if (constraint.From == request.RootOwner)
 			{
-				return $"  Your {Fmt.File(Manifest.FileName)} asks for {Fmt.Val(constraint.Req.Describe())}: {Fmt.Cmd($"crater update -i {name}")} can move it to {Fmt.Val(target.Version)}.";
+				return $"  Your {Fmt.File(request.RootOwner)} asks for {Fmt.Val(constraint.Req.Describe())}: {Fmt.Cmd($"crater update -i {name}")} can move it to {Fmt.Val(target.Version)}.";
 			}
 
 			string? parentVersion = await NewerAcceptingAsync(constraint.From, name, target);
@@ -472,7 +475,7 @@ public sealed class Resolver
 				{
 					throw new CraterException(
 						$"[{request.Realm.Key()}] {Fmt.Pkg(spec.FullName)}: selected {Fmt.Val(chosen)}, " +
-						$"but crater.json requires {Fmt.Val(spec.Req.Describe())}");
+						$"but {request.RootOwner} requires {Fmt.Val(spec.Req.Describe())}");
 				}
 			}
 
@@ -526,6 +529,21 @@ public sealed class Resolver
 	{
 		string importTo = release.Manifest.ImportTo;
 		string id = Fmt.Pkg($"{name}@{release.Version}");
+
+		if (realm == Realm.Skid && !release.Manifest.IsSkid)
+		{
+			throw new CraterException($"{id} is a Luau package, SkidLang projects cannot use it.");
+		}
+
+		if (realm != Realm.Skid && release.Manifest.IsSkid)
+		{
+			throw new CraterException($"{id} is a SkidLang package, Luau projects cannot use it.");
+		}
+
+		if (realm == Realm.Skid && !release.Manifest.Skid!.IsPackage)
+		{
+			throw new CraterException($"{id} builds a program, only packages with {Fmt.Val($"type = \"{SkidOptions.PackageType}\"")} can be dependencies.");
+		}
 
 		if (realm == Realm.Client && importTo == "server")
 		{

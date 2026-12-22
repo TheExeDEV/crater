@@ -19,6 +19,9 @@ public static partial class UnusedCommand
 	public static int Run()
 	{
 		Project project = Common.LoadProject();
+
+		Common.RequireLuau(project, "unused");
+
 		List<string> files = ProjectSources.LuauFiles(project, ProjectSources.Folders(project));
 		Dictionary<string, string> sources = files.ToDictionary(file => file, file => StripComments(File.ReadAllText(file)));
 		int problems = 0;

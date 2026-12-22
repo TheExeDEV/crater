@@ -1,0 +1,9 @@
+[package]
+name = "{{SCOPE}}/app"
+version = "0.0.1"
+type = "exe"
+entry = "Main"
+registry = "{{REGISTRY}}"
+
+[dependencies]
+core = "{{SCOPE}}/core^0.0.1"

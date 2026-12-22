@@ -8,7 +8,7 @@ public static class Help
 	{
 		CommandList list = CommandList.Current;
 
-		Out.Heading($"crater {BuildInfo.Version}: project manager for Luau and Roblox");
+		Out.Heading($"crater {BuildInfo.Version}: project manager for Luau, Roblox and SkidLang");
 		Out.Info("");
 		Out.Info($"Usage: {Fmt.Cmd("crater <command>")} [arguments] [flags]");
 

@@ -2,7 +2,7 @@
 
 > **If you can support author:** [Place](https://www.roblox.com/games/104318394065422/donating)
 
-A project manager for Luau and Roblox, written in C# on .NET 10.
+A project manager for Luau and Roblox, and for [SkidLang](#skidlang-projects), written in C# on .NET 10.
 
 One `crater.json` describes the whole project: the packages it uses, the tools it needs (Rojo, luau-lsp, StyLua and others), its scripts and how it is published. crater creates the project from a template, installs packages from the crater registry, Wally, pesde, Forest, Ember and LuaRocks, pins the same tool versions for the whole team, runs Rojo with a live reinstall and checks the project with `doctor` and `audit`.
 
@@ -14,6 +14,7 @@ It started as a package manager like Wally or pesde, borrows ideas from Cargo an
 - Pinned tools: `crater tool add rojo luau-lsp` puts the versions into `crater.json`, everyone who clones the project gets the same ones. The list of known tools lives in [`tools.json`](tools.json) and grows without a release
 - `crater run` for project scripts, `crater dev` for Rojo plus a reinstall every time `crater.json` changes
 - `crater doctor` checks the setup, `crater audit` checks the packages: deprecated versions, scripts that run in your game, licenses, backdoor patterns, updates
+- `crater build` for [SkidLang projects](#skidlang-projects), which are described by a `<name>.crater` file in TOML
 - Workspaces, [monorepositories](#monorepositories) you pick parts from, [interfaces](#interfaces) with `crater find-interface`, `crater bump` for versions, `crater self-update`, Tab completion for PowerShell, bash, zsh and fish
 
 **The packages**
@@ -59,14 +60,15 @@ It started as a package manager like Wally or pesde, borrows ideas from Cargo an
 17. [Tools](#tools)
 18. [Aliases in game code](#aliases-in-game-code), [Live development](#live-development), [Azul](#azul)
 19. [Package reports](#package-reports)
-20. [The registry](#the-registry)
-21. [Publishing](#publishing)
-22. [The package website](#the-package-website)
-23. [Releasing crater](#releasing-crater)
-24. [Command reference](#command-reference)
-25. [Environment variables](#environment-variables)
-26. [Limitations](#limitations)
-27. [Source layout](#source-layout)
+20. [SkidLang projects](#skidlang-projects)
+21. [The registry](#the-registry)
+22. [Publishing](#publishing)
+23. [The package website](#the-package-website)
+24. [Releasing crater](#releasing-crater)
+25. [Command reference](#command-reference)
+26. [Environment variables](#environment-variables)
+27. [Limitations](#limitations)
+28. [Source layout](#source-layout)
 
 ---
 
@@ -164,6 +166,7 @@ To start a whole project instead of only the config, pick a template:
 | `crater init --template game` | `default.project.json` for a place (`ReplicatedStorage.Shared`, `ServerScriptService.Server`, `StarterPlayerScripts.Client`, the package folders), a server and a client script, a shared module, `.gitignore`. `can_publish` is `false`. |
 | `crater init --template library` | `src/init.luau`, `default.project.json`, `README.md` with install instructions, `CHANGELOG.md`, `.gitignore`. Ready for `crater publish`. |
 | `crater init --template plugin` | A Studio plugin script with a toolbar button, `default.project.json` for `rojo build -o plugin.rbxm`, `.gitignore`. |
+| `crater init --template skid` | `<name>.crater`, `src/Main.skid` and `.gitignore` for a program in SkidLang, see [SkidLang projects](#skidlang-projects). |
 
 Existing files are never overwritten. Add packages and install:
 
@@ -1111,6 +1114,61 @@ Notes (1)
 
 ---
 
+## SkidLang projects
+
+A project in SkidLang has a `<name>.crater` file instead of `crater.json`. The file is TOML, `skid` (the compiler) reads the same one, and `crater.settings.json` is not needed.
+
+```bash
+crater init --template skid
+```
+
+```bash
+crater build
+```
+
+```toml
+[package]
+name = "me/game"
+version = "0.0.1"
+type = "exe"
+registry = "crater"
+
+[build]
+windowed = true
+
+[dependencies]
+json = "theexedev/json^0.0.1"
+engine = "me/engine@path:../engine"
+```
+
+| Section | What it holds |
+|---|---|
+| `[package]` | `name`, `version`, `type` (`exe`, `dll`, `driver` or `package`), `entry` (the first module, `Main` by default), `description`, `authors`, `license`, `keywords`, `repository`, `registry`, `icon`, `exclude` and `publish`. The common keys mean the same as in [crater.json](#craterjson), `publish` is `can_publish`. |
+| `[build]` | Settings of the compiler: `output`, `windowed`, `bounds_checks`, `cpu`, `libraries`, and `packages`, the folder for installed packages (`SkidPackages` by default). |
+| `[dependencies]` | `name = "scope/name^1.0.0"`. The key is the name you `import`, so it has only letters, digits and `_`. The text follows the [dependency syntax](#dependency-syntax), `@path:` and `@git+` included. |
+| `[overrides]` | `"scope/name" = "=1.0.0"` forces one version for every package. |
+| `[workspace]` | `members = ["apps/*"]`, see [Workspaces](#workspaces). |
+| `[scripts]`, `[tools]`, `[registries]` | The same as in `crater.json`. |
+
+A folder holds one project file. `add`, `remove` and `bump` change only the lines they need, your comments and the order stay. `crater doctor` lists settings crater does not know.
+
+**Building.** `crater build` installs missing packages and runs `skid build`, `--release` makes an optimized build. `skid` has to be on `PATH`. In the root of a workspace it builds every program, `-p name` picks one. In a Luau project `crater build` runs the `build` script from `crater.json`.
+
+**Packages.** A package has `type = "package"` and is compiled together with the program that imports it. crater puts the sources into `SkidPackages/<scope>/<name>/` and writes `SkidPackages/packages.toml`, which tells `skid` where every package is. Local folders and workspace members are used in place. Set `publish = true` to send a package to the registry with `crater publish`. SkidLang and Luau packages share the registry, and the website marks SkidLang packages with a badge, but a project can only use packages of its own language.
+
+**Crates.** For several programs and packages in one repository there is a layout like in Cargo:
+
+```toml
+[workspace]
+crates = true
+```
+
+Every folder in `crates/` with a project file is then a member of the workspace. `crates = "libs"` uses another folder. `crater init --template skid --crates` creates such a project with a program and a package.
+
+`dev`, `patch`, `unused`, `size` and `--client`, `--server`, `--dev` are only for Luau projects.
+
+---
+
 ## The registry
 
 A registry is a folder tree. In the GitHub setup every user owns one folder, named after their GitHub login in lowercase, and each package is a folder inside it:
@@ -1673,7 +1731,7 @@ dotnet publish src/Crater -c Release -r win-x64 --self-contained -p:PublishSingl
 
 | Command | Description |
 |---|---|
-| `init [--name scope/name] [--template game\|library\|plugin]` | Create `crater.json` (name from your GitHub login, registry filled in) and `crater.settings.json`, optionally a whole project, see [Quick start](#quick-start). |
+| `init [--name scope/name] [--template game\|library\|plugin\|skid]` | Create `crater.json` (name from your GitHub login, registry filled in) and `crater.settings.json`, optionally a whole project, see [Quick start](#quick-start). |
 | `import [wally.toml\|pesde.toml] [--force]` | Convert a Wally or pesde project. |
 | `install [--workspace] [--locked]` (`i`) | Install, respecting `crater.lock`. `--locked` fails if the lock is out of date. |
 | `add <spec...> [--client\|--server\|--dev]` | Add or replace dependencies and install. Restores `crater.json` if the install fails. |
@@ -1691,6 +1749,7 @@ dotnet publish src/Crater -c Release -r win-x64 --self-contained -p:PublishSingl
 | `info <scope/name> [--json]` | Package details. |
 | `changelog <scope/name> [version]` | Release notes of every version, or of one. A dependency alias like `Promise` works too. |
 | `versions <scope/name>` | Published versions. |
+| `build [--release] [--workspace] [-p name]` | Build a [SkidLang project](#skidlang-projects), or run the `build` script of a Luau project. |
 | `run [script] [-- args]` | Run a script. |
 | `doctor` | Check the project. |
 | `pack [-o file.zip]` | Build the archive. |
@@ -1707,7 +1766,7 @@ dotnet publish src/Crater -c Release -r win-x64 --self-contained -p:PublishSingl
 | `registry scan <package.zip\|folder>` | Look for suspicious code in a package. |
 | `registry site [folder] [-o out] [--serve] [--port n]` | Build (and preview) the website. |
 | `self-update [--check]` | Update crater. |
-| `bump [patch|minor|major]` | Raise the version in `crater.json`. |
+| `bump [patch|minor|major]` | Raise the version in `crater.json` or `<name>.crater`. |
 | `cache [clean]` | Show or clear the download cache. |
 | `patch [name] [--remove]` | Keep your edits to an installed package, see [Patching packages](#patching-packages). |
 | `tool add|known|list|remove|install|run` | Pinned tools, see [Tools](#tools). |
@@ -1719,7 +1778,7 @@ dotnet publish src/Crater -c Release -r win-x64 --self-contained -p:PublishSingl
 | `size`, `licenses` | See [Package reports](#package-reports). |
 | `version`, `--help` | Version and help. |
 
-`-y` / `--yes` skips confirmations. crater finds `crater.json` in the current folder or any parent. Exit codes: `0` success, `1` error, `2` internal error.
+`-y` / `--yes` skips confirmations. crater finds `crater.json` or `<name>.crater` in the current folder or any parent. Exit codes: `0` success, `1` error, `2` internal error.
 
 ---
 
@@ -1762,7 +1821,7 @@ src/Crater/
   Cli/                argument parsing and help
   Commands/           one file per command group
   Core/               resolver, installer, folder builder, links, type re-exports, workspace
-  Models/             crater.json, crater.settings.json, crater.lock, realms
+  Models/             crater.json, <name>.crater, crater.settings.json, crater.lock, realms
   Registry/           local, HTTP, source and git registries, catalog, registry checks
   Site/               website builder and local server
   Integrations/       .luaurc and VS Code settings

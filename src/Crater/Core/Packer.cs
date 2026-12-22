@@ -52,6 +52,8 @@ public static class Packer
 
 	public const string PrepackScript = "prepack";
 
+	const string SkidBuildFolder = "build/";
+
 	public static byte[] Pack(Project project, out List<string> files)
 	{
 		string root = Root(project);
@@ -59,6 +61,7 @@ public static class Packer
 		List<Pattern> patterns = DefaultExclude
 			.Concat(project.Config.ConfiguredFolders().Select(pair => pair.Folder + "/"))
 			.Concat(project.Config.VendorFolders().Select(pair => pair.Folder + "/"))
+			.Concat(SkidFolders(project))
 			.Concat(PackageLayout.ProjectRelativeFolders(project.Manifest).Select(folder => folder + "/"))
 			.Concat(project.Manifest.ExcludedFiles)
 			.Select(Pattern.Create)
@@ -71,7 +74,8 @@ public static class Packer
 
 		Dictionary<string, string> sources = collected
 			.Where(relative => !patterns.Any(pattern => pattern.Excludes(relative)))
-			.Where(relative => !built || relative != Manifest.FileName)
+			.Where(relative => !project.Manifest.IsSkid || !relative.StartsWith(SkidBuildFolder, StringComparison.OrdinalIgnoreCase))
+			.Where(relative => !built || !Manifest.IsFileName(relative))
 			.ToDictionary(relative => relative, relative => Path.Combine(root, relative), StringComparer.Ordinal);
 
 		if (built)
@@ -99,18 +103,18 @@ public static class Packer
 
 			if (programs.Any(item => item.Kind == ProgramKind.Script))
 			{
-				Out.Dim($"  To ship a script on purpose, list it in {Fmt.Val("\"package_files\"")} in {Fmt.File(Manifest.FileName)}, for example {Fmt.Val("\"package_files\": { \"allow\": [\"scripts/setup.sh\"] }")}. Programs cannot be allowed.");
+				Out.Dim($"  To ship a script on purpose, list it in {Fmt.Val("\"package_files\"")} in {Fmt.File(project.Manifest.File)}, for example {Fmt.Val("\"package_files\": { \"allow\": [\"scripts/setup.sh\"] }")}. Programs cannot be allowed.");
 			}
 		}
 
 		if (built)
 		{
-			sources[Manifest.FileName] = project.ManifestPath;
+			sources[project.Manifest.File] = project.ManifestPath;
 		}
 
-		if (!sources.ContainsKey(Manifest.FileName))
+		if (!sources.ContainsKey(project.Manifest.File))
 		{
-			throw new CraterException($"{Fmt.File(Manifest.FileName)} is excluded from the archive by the exclude patterns.");
+			throw new CraterException($"{Fmt.File(project.Manifest.File)} is excluded from the archive by the exclude patterns.");
 		}
 
 		List<string> own = sources.Keys.OrderBy(relative => relative, StringComparer.Ordinal).ToList();
@@ -142,6 +146,19 @@ public static class Packer
 		}
 
 		return stream.ToArray();
+	}
+
+	static IEnumerable<string> SkidFolders(Project project)
+	{
+		return project.Manifest.Skid is SkidOptions options ? [options.PackagesFolder + "/"] : [];
+	}
+
+	public static Manifest? ManifestIn(byte[] archiveData, string source)
+	{
+		string? name = ListEntries(archiveData).FirstOrDefault(Manifest.IsFileName);
+		string? text = name is null ? null : ReadText(archiveData, name);
+
+		return text is null ? null : Manifest.Parse(text, $"{source}/{name}");
 	}
 
 	public static List<LockedPackage> Vendored(Project project)

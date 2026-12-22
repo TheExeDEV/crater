@@ -22,7 +22,7 @@ public static class InstallState
 			builder.Append("named ").Append(name).Append('=').Append(location).Append('\n');
 		}
 
-		foreach (Realm realm in Realms.All)
+		foreach (Realm realm in manifest.IsSkid ? Realms.All : Realms.Luau)
 		{
 			string folder = project.Config.TryFolderFor(realm) ?? "";
 
@@ -40,7 +40,7 @@ public static class InstallState
 			builder.Append("vendor ").Append(realm.Key()).Append('=').Append(folder).Append(' ').Append(project.Config.VendorAlias(realm)).Append('\n');
 		}
 
-		foreach (Realm realm in Realms.All)
+		foreach (Realm realm in Realms.Luau)
 		{
 			foreach (string dependency in manifest.VendorFor(realm))
 			{
@@ -74,7 +74,12 @@ public static class InstallState
 			return false;
 		}
 
-		foreach (Realm realm in Realms.All)
+		if (!SkidIsCurrent(project, lockFile))
+		{
+			return false;
+		}
+
+		foreach (Realm realm in Realms.Luau)
 		{
 			List<LockedPackage> locked = lockFile.For(realm).ToList();
 			List<string> ids = locked
@@ -101,6 +106,18 @@ public static class InstallState
 		}
 
 		return true;
+	}
+
+	public static bool IsBuildable(Project project, LockFile lockFile)
+	{
+		bool nothingToInstall = project.Manifest.DepsFor(Realm.Skid).Count == 0 && !lockFile.Everything.Any();
+
+		return nothingToInstall || (lockFile.ManifestHash == ManifestHash(project) && SkidIsCurrent(project, lockFile));
+	}
+
+	static bool SkidIsCurrent(Project project, LockFile lockFile)
+	{
+		return !project.Manifest.IsSkid || new SkidFolder(project, new Prompter(false)).IsCurrent(lockFile.For(Realm.Skid).ToList());
 	}
 
 	static bool FolderMatches(Project project, string? folderName, List<string> ids, List<string> allIds)

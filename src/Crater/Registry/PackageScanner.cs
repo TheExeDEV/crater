@@ -108,7 +108,7 @@ public static partial class PackageScanner
 
 		using ZipArchive zip = new(new MemoryStream(archive), ZipArchiveMode.Read);
 
-		List<Packer.Pattern> allowed = AllowedFiles(zip.GetEntry(Manifest.FileName) is { } manifest ? Read(manifest) : null);
+		List<Packer.Pattern> allowed = AllowedFiles(() => Packer.ManifestIn(archive, packageId));
 
 		foreach (ZipArchiveEntry entry in zip.Entries.OrderBy(item => item.FullName, StringComparer.Ordinal))
 		{
@@ -127,25 +127,11 @@ public static partial class PackageScanner
 		return findings;
 	}
 
-	static string Read(ZipArchiveEntry entry)
+	static List<Packer.Pattern> AllowedFiles(Func<Manifest?> read)
 	{
-		using StreamReader reader = new(entry.Open());
-
-		return reader.ReadToEnd();
-	}
-
-	static List<Packer.Pattern> AllowedFiles(string? manifestText)
-	{
-		if (manifestText is null)
-		{
-			return [];
-		}
-
 		try
 		{
-			return (Json.Parse<Manifest>(manifestText, Manifest.FileName).AllowedFiles)
-				.Select(Packer.Pattern.Create)
-				.ToList();
+			return (read()?.AllowedFiles ?? []).Select(Packer.Pattern.Create).ToList();
 		}
 		catch (CraterException)
 		{
@@ -156,8 +142,7 @@ public static partial class PackageScanner
 	public static List<Finding> ScanDirectory(string directory, string packageId)
 	{
 		List<Finding> findings = [];
-		string manifestPath = Path.Combine(directory, Manifest.FileName);
-		List<Packer.Pattern> allowed = AllowedFiles(File.Exists(manifestPath) ? File.ReadAllText(manifestPath) : null);
+		List<Packer.Pattern> allowed = AllowedFiles(() => PackageFiles.ManifestIn(directory));
 
 		foreach (string path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).OrderBy(item => item, StringComparer.Ordinal))
 		{

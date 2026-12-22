@@ -38,7 +38,7 @@ public static class InteractiveUpdate
 		}
 
 		List<Choice> selected = picked.Select(index => choices[index]).ToList();
-		JsonObject manifest = Json.ReadObject(project.ManifestPath);
+		JsonObject manifest = ManifestEditor.Read(project);
 		int rewritten = RewriteRequirements(manifest, selected.Where(choice => choice.ToLatest));
 
 		HashSet<string> update = selected.Select(choice => choice.Candidate.Name).ToHashSet();
@@ -50,7 +50,7 @@ public static class InteractiveUpdate
 			return;
 		}
 
-		if (!prompt.Confirm($"Update {Fmt.Plural(rewritten, "requirement", "requirements")} in {Fmt.File(Manifest.FileName)}"))
+		if (!prompt.Confirm($"Update {Fmt.Plural(rewritten, "requirement", "requirements")} in {Fmt.File(project.Manifest.File)}"))
 		{
 			throw new CraterException("Cancelled.");
 		}

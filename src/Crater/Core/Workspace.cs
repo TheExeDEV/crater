@@ -19,9 +19,7 @@ public sealed class Workspace
 
 		while (parent is not null)
 		{
-			string manifestPath = Path.Combine(parent.FullName, Manifest.FileName);
-
-			if (File.Exists(manifestPath))
+			if (Manifest.FindIn(parent.FullName) is [string manifestPath])
 			{
 				Manifest manifest = Manifest.Load(manifestPath);
 
@@ -48,14 +46,12 @@ public sealed class Workspace
 		{
 			foreach (string directory in Expand(root, pattern))
 			{
-				string memberManifestPath = Path.Combine(directory, Manifest.FileName);
-
-				if (!File.Exists(memberManifestPath))
+				if (Manifest.FindIn(directory).Count == 0)
 				{
 					continue;
 				}
 
-				string name = Manifest.Load(memberManifestPath).Name;
+				string name = Manifest.Load(Manifest.PathIn(directory)).Name;
 
 				if (members.TryGetValue(name, out string? existing) && !SamePath(existing, directory))
 				{

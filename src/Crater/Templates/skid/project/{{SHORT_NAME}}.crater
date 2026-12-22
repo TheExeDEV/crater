@@ -1,0 +1,11 @@
+[package]
+name = "{{NAME}}"
+version = "0.0.1"
+type = "exe"
+entry = "Main"
+description = ""
+license = "MIT"
+registry = "{{REGISTRY}}"
+publish = false
+
+[dependencies]
