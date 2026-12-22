@@ -9,7 +9,7 @@ public static class GitHubApi
 {
 	const string Root = "https://api.github.com/";
 
-	static string? login;
+	static GitHubAccount? account;
 
 	public sealed record Result(int Status, JsonElement? Json)
 	{
@@ -53,11 +53,13 @@ public static class GitHubApi
 		return new Result(reply.Status, json);
 	}
 
-	public static async Task<string> RequireLoginAsync()
+	public static async Task<string> RequireLoginAsync() => (await RequireAccountAsync()).Login;
+
+	public static async Task<GitHubAccount> RequireAccountAsync()
 	{
-		if (login is not null)
+		if (account is not null)
 		{
-			return login;
+			return account;
 		}
 
 		if (GitHubAuth.Token() is null)
@@ -72,9 +74,14 @@ public static class GitHubApi
 			throw new CraterException($"Your GitHub sign-in ({GitHubAuth.Source()}) has expired or was revoked. Run {Fmt.Cmd("crater login")} again.");
 		}
 
-		login = result.Success ? result.Json!.Value.GetProperty("login").GetString() : null;
+		if (!result.Success || result.Json is not { ValueKind: JsonValueKind.Object } json)
+		{
+			throw new CraterException($"Could not read your GitHub account: {result.Message}");
+		}
 
-		return login ?? throw new CraterException($"Could not read your GitHub account: {result.Message}");
+		account = new GitHubAccount(json.GetProperty("id").GetInt64(), Read(json, "login"));
+
+		return account;
 	}
 
 	public static async Task<bool> HasPermissionAsync(string repository, string permission)

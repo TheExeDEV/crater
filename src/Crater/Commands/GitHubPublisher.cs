@@ -202,9 +202,21 @@ public sealed class GitHubPublisher(GitHubRepository registry, Prompter prompt, 
 		}
 
 		string tree = await GitHubApi.RequireAsync(HttpMethod.Post, $"repos/{target}/git/trees", new JsonObject { ["base_tree"] = baseTree, ["tree"] = entries }, "sha");
-		JsonObject commit = new() { ["message"] = message, ["tree"] = tree, ["parents"] = new JsonArray(head) };
+		JsonObject commit = MakeCommit(await GitHubApi.RequireAccountAsync(), message, tree, head);
 
 		return await GitHubApi.RequireAsync(HttpMethod.Post, $"repos/{target}/git/commits", commit, "sha");
+	}
+
+	public static JsonObject MakeCommit(GitHubAccount account, string message, string tree, string parent)
+	{
+		return new JsonObject
+		{
+			["message"] = message,
+			["tree"] = tree,
+			["parents"] = new JsonArray(parent),
+			["author"] = account.ToSignature(),
+			["committer"] = account.ToSignature(),
+		};
 	}
 
 	static string? AsText(byte[] content)

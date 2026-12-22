@@ -1443,6 +1443,8 @@ By default crater asks GitHub only for what publishing needs: public repositorie
   The registry checks it in a minute. A new version of a package you already published is added by itself when the check finds nothing; a new package, or anything the check flags, waits for the registry owner. GitHub notifies you when it is accepted.
 ```
 
+The commit carries the private address of your GitHub account (`<id>+<login>@users.noreply.github.com`), so your real email does not get into the registry. GitHub writes the merge commit itself: to hide your email there too, turn on "Keep my email addresses private" in the [email settings](https://github.com/settings/emails).
+
 Once it is merged, everyone can install it with `crater add theexedev/cool-lib^1`. Until then it is not in the registry. Which pull requests merge by themselves is described in [Reviewing pull requests](#reviewing-pull-requests).
 
 ### Before the first publish
